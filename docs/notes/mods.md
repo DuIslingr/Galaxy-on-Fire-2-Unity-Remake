@@ -325,6 +325,14 @@ how-to `Modding/ai/README.md`), the examples `Modding/Examples/plasma_arsenal` (
   ship's own `engineFx` takes each mount's `outline` like an exhaust style (`EngineFx.CreateShaped`,
   `ModExhausts.OutlineOf`: the cards reach the nozzle's shape, the trails along its long side, centred on it); the GoF3
   capitals get GoF3's large engine on their nozzles, shaped to them (see Mobile stations).
+- **Big ships break asteroids** (PR #374, 2026-11-28): an NPC hull whose ships.json class is frigate / freighter / cruiser /
+  carrier (`ShipClassRules`) gets `World.AsteroidVolumeCollision`: every 30 frames it asks `AsteroidTargetGrid` (the
+  asteroids' spatial grid, registered in `Target.OnEnable` / `OrbitBuilder.SpawnField`) for the rocks in reach, and a rock
+  touching its `Obstacle` volumes dies (`Damage(9999)`, the usual death and crate). Unclassified hulls are unchanged.
+- **Several launchers of one secondary** (PR #376, 2026-11-28): mod.json `"multipleSecondaryMounts": true` (part of the
+  multiplayer signature) lets a ship mount the same secondary on more than one hardpoint (`Hangar.CanMount`); its rigs then
+  share one `SecondaryAmmoPool` over the mounted stacks (a restock is split evenly, so either can be unmounted with ammo).
+  Without such a mod each mount keeps its own stack, as before.
 - **Capital ship subsystems** (remake, 2026-10-24, the user's request: EVERSPACE 2's warships and its Dreadnought
   encounter; `World.CapitalSubsystems`, ships.json `"subsystems"` parsed by `ModContent.ApplySubsystems` into
   `Database.ShipSubsystems`, `Data.CapitalSubsystem`): Traffic.Create attaches it to a `modCapital` spec with
@@ -556,6 +564,12 @@ how-to `Modding/ai/README.md`), the examples `Modding/Examples/plasma_arsenal` (
   replacement flight model as a hangar ship while the additive Station scene was unloading, capping its drive and hiding
   boost effects. Hangar models keep their context when carried under the orbit's station hull; other orbit ships retain
   flight effects. Tests `EngineStationContextTests` cover flight inputs, hangar previews and all five effect components.
+  **External docking** (PR merged 2026-11-19, `SpaceLevelExternalDocks`, `ExternalDockingRules`): a ship with
+  `"dockingRole": "external"`, a slotType 8 hardpoint and a station's `orbit.externalDocks` point attaches to the hull
+  outside, never a hangar. Every other ship the player can own lands in the hangar whatever its size: the PR also refused
+  hulls over 150 m (`PlayerHull.Big`) there, which stranded big mod ships outside (Discord 2026-11-21, the UNSC
+  Savannah); taken out 2026-11-28, the hangar shrinks them (`PlayerHull.FitHangar`). Not done: changing equipment while
+  externally docked.
 - **Base content** (`ModManager.BaseContent`, `BaseContentSource`, `Resources/GoF2Base`, 2026-11-01): what the remake adds to the
   game itself, so far the Khador Slipstream, its blueprint and Khador at Thynome. Why not rows in `items.json`: the original
   tables are numbered 0..232 back to back with the text blocks (`GameNames`: 233 reads a medal's name), the mods' numbers start
@@ -738,6 +752,10 @@ how-to `Modding/ai/README.md`), the examples `Modding/Examples/plasma_arsenal` (
   one that is force-suspended is dropped ("ran for too long"); an error is the mod's warning ("Script: file:(line,col):
   ..."), a console line (`ModScripts.Lines`) and a LogWarning, never a logged exception; a handler failing 5 times in a
   row is removed. A Lua coroutine a script makes itself has no budget.
+  **Cost** (2026-11-28, Discord: a mod's 12 idle `update` handlers gave 33-74 ms stalls): a new MoonSharp coroutine
+  allocates two 131072-entry stacks (~2.1 MB, 0.22 ms), so every handler / timer / patch call was GC garbage; `Vm.Call`
+  now reuses a finished one (`RecycleCoroutine`, up to 2 kept per state): 0.015 ms and ~840 B a call
+  (`HandlersReuseTheirCoroutinesInsteadOfAllocatingNewStacks`). Patches still box their arguments (`ModScriptsPatch`).
   **Multiplayer** (`NetMods`): a session's script mods run in every game. `BeginHost` leaves out the host's mods whose
   scripts the host hasn't allowed; a joining game with a session mod's scripts not allowed is stopped in
   `NetState.OnNetworkSpawn` before `ApplyFromServer` (`ScriptRefusal` -> `NetGame.RefuseJoin` the next frame: the

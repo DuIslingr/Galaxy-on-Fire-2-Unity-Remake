@@ -28,6 +28,8 @@ namespace GoF2Remake.UI
         ControlsFlight, ControlsInvert, ControlsMouse, ControlsController, ControlsTouch, ControlsVr,
         AccessSize, AccessVisibility, AccessPrivacy,
         BindFlight, BindWeapons, BindNavigation, BindEquipment, BindCamera, BindMultiplayer,
+        // (added later, kept at the end: the Graphics tab's screen recorder rows)
+        GraphicsRecording,
     }
     public enum OptionGroup { None, Debug, World, Progression, Combat, Flight, Custom, Mods, Missions }
 
@@ -62,21 +64,21 @@ namespace GoF2Remake.UI
         readonly Dictionary<OptionGroup, List<OptionDef>> groupOptions = new Dictionary<OptionGroup, List<OptionDef>>();
         readonly List<OptionDef> rows = new List<OptionDef>();   // every row of the section: its heading hides with them
         public readonly VisualElement Body;
-        public readonly VisualElement Preset;
+
         public OptionSectionBlock(VisualElement parent, OptionSection section, Action<Action> requestAccess, bool focusable, Action<Action> requestDebugAccess = null)
         {
             this.section = section;
             this.requestAccess = requestAccess;
             this.requestDebugAccess = requestDebugAccess ?? requestAccess;
             heading = new Label { pickingMode = PickingMode.Ignore };
-            if (section == OptionSection.GameRules) Preset = new VisualElement();
+
 
             heading.AddToClassList("options-section-title");
             heading.AddToClassList("gof-semibold");
             Body = new VisualElement();
             Body.AddToClassList("options-section-body");
-            parent.Add(heading);
-            if (Preset != null) parent.Add(Preset);
+            if (section != OptionSection.GameRules) parent.Add(heading);
+
             parent.Add(Body);
             Refresh();
         }
@@ -93,14 +95,8 @@ namespace GoF2Remake.UI
                     OptionControl.RefreshShown();
                 };
             }
-            if (def.id == "gameplayExperience" || def.id == "difficulty")
-            {
-                if (def.id == "gameplayExperience") def.customRulesRequested = Open;
-                Preset.Add(row);
-                return;
-            }
             rows.Add(def);
-            if (def.group == OptionGroup.None) { Body.Add(row); RefreshGroups(); return; }
+            if (section == OptionSection.GameRules || def.group == OptionGroup.None) { Body.Add(row); RefreshGroups(); return; }
             if (!groups.TryGetValue(def.group, out var body))
             {
                 var label = new Label(OptionsCatalog.GroupTitle(def.group).UiCaps()) { pickingMode = PickingMode.Ignore };
@@ -266,6 +262,7 @@ namespace GoF2Remake.UI
             OptionSection.GraphicsWorld => X("sectionGraphicsWorld", "Skies and planets"),
             OptionSection.GraphicsCamera => X("sectionGraphicsCamera", "Camera"),
             OptionSection.GraphicsInterface => X("sectionInterface", "UI"),
+            OptionSection.GraphicsRecording => X("sectionGraphicsRecording", "Recording"),
             OptionSection.SoundVolume => X("sectionSoundVolume", "Volume"),
             OptionSection.SoundEffects => X("sectionSoundEffects", "Sound effects"),
             OptionSection.SoundMusic => X("sectionSoundMusic", "Battle music"),
@@ -598,7 +595,7 @@ namespace GoF2Remake.UI
             {
                 id = id, page = page, kind = OptionKind.Choice, label = label, segmented = segmented, choices = choices, getIndex = get,
                 setIndex = set, description = description,
-                defaultValue = id == "cosmeticExperience" || id == "gameplayExperience" ? () => 1f : null,
+                defaultValue = id == "gameplayExperience" || id == "presentationPreset" ? () => 1f : null,
             };
     }
 }
