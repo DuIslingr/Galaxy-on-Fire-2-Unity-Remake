@@ -94,7 +94,8 @@ namespace GoF2Remake.UI
             row.Add(label);
             string[] values = s.kind == NetServerSettings.Kind.Toggle ? new[] { "off", "on" }
                             : s.key == NetRules.FlightKey ? new[] { "player", "gof2", "es2", "chorus" }
-                            : s.key == NetRules.CollisionKey ? new[] { "original", "mixed", "exact" } : null;
+                            : s.key == NetRules.CollisionKey ? new[] { "original", "mixed", "exact" }
+                            : s.key == "economy" ? new[] { "android", "default" } : null;
             if (values != null)
             {
                 var segments = new VisualElement();
@@ -146,7 +147,7 @@ namespace GoF2Remake.UI
         static string SessionLabel(NetServerSettings.Setting s) => s.key switch
         {
             "cloakhides" => SX("cloakLosesPursuers", "Cloak shakes off pursuers"),
-            "pirateevents" => SX("pirateEvents", "Pirate outposts and bosses"),
+            "randomevents" => SX("randomEvents", "Random events"),
             "capitalships" => SX("capitalShips", "Capital ship enhancements"),
             "informeroriginal" => SX("mpSessionInformer", "Informer missions: the original's rule"),
             "kaamostacking" => SX("kaamoStacking", "Stackable Kaamo Club upgrades"),
@@ -155,11 +156,19 @@ namespace GoF2Remake.UI
             "cloakbay" => SX("cloakBay", "Cloak bay on cloaking ships"),
             "empcloak" => SX("empBreaksCloak", "EMP breaks cloaks"),
             "smarttargeting" => SX("smarterNpcTargeting", "Smarter NPC targeting"),
+            "npcmissiles" => SX("npcMissiles", "Enemy fighters fire missiles"),
+            "npcshields" => SX("npcShields", "Enemy shields"),
+            "systemscaling" => SX("systemScaling", "Enemies by system danger"),
             "es2aiming" => SX("es2Aiming", "EVERSPACE 2 NPC aiming"),
             "es2flight" => SX("es2NpcFlight", "EVERSPACE 2 NPC flight"),
             "derelicts" => SX("derelictWrecks", "Derelict freighters"),
             NetRules.FlightKey => SX("mpSessionFlight", "Flight model"),
             NetRules.CollisionKey => SX("shipCollision", "Ship collision"),
+            "economy" => SX("mpSessionEconomy", "Economy (free roam)"),
+            "empshield" => SX("mpSessionEmpShield", "Shield an EMP hit drains from a player (%)"),
+            "banitems" => SX("mpSessionBanItems", "Banned items (numbers or mod:id, commas)"),
+            "beamaimpvp" => SX("mpSessionBeamAimPvp", "Beams auto-aim at players"),
+            "factionbounties" => SX("mpSessionFactionBounties", "Faction bounties on players"),
             "maxearn" => SX("mpSessionMaxEarn", "Worth a profile may gain per minute"),
             "claimcost" => SX("mpSessionClaimCost", "Faction claim cost"),
             "maxclaims" => SX("mpSessionMaxClaims", "Stations per faction"),
@@ -180,6 +189,8 @@ namespace GoF2Remake.UI
             "original" => SX("shipCollisionOriginal", "Original"),
             "mixed" => SX("shipCollisionMixed", "Mixed"),
             "exact" => SX("shipCollisionExact", "Exact shape"),
+            "android" => Session.EconomyName(Economy.Android),
+            "default" => Session.EconomyName(Economy.Default),
             _ => value,
         };
     }

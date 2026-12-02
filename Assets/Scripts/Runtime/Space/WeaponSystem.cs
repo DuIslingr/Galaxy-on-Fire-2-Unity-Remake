@@ -102,7 +102,7 @@ namespace GoF2Remake.Flight
 
     [RequireComponent(typeof(ShipController))]
     [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
-    public class WeaponSystem : MonoBehaviour
+    public partial class WeaponSystem : MonoBehaviour
     {
         const float M = Gun.MetersPerUnit;
         const float BeamRangeUnits = 60000f, BeamObjectCubeUnits = 24000f;
@@ -115,6 +115,7 @@ namespace GoF2Remake.Flight
         static InputAction firePrimaryAction => GameControls.FirePrimary;
         static InputAction fireSecondaryAction => GameControls.FireSecondary;
         static InputAction cycleSecondaryAction => GameControls.SwitchSecondary;
+        static InputAction primaryGroupAction => GameControls.PrimaryGroup;
         [Range(0f, 1f)] public float shotVolume = 0.7f;
 
         class Rig
@@ -362,7 +363,7 @@ namespace GoF2Remake.Flight
         public void Setup(Database db, int shipIndex, IList<ItemStack> equipment)
         {
             this.db = db;
-            multipleSecondaryMountsEnabled = GoF2Remake.Modding.ModContent.MultipleSecondaryMountsEnabled;
+            multipleSecondaryMountsEnabled = Settings.MultipleSecondaryMounts;
             fxRoot = new GameObject("Player weapon fx").transform;
             var primaryMounts = db.MountsOf(shipIndex, 0);
             var secondaryMounts = db.MountsOf(shipIndex, 1);
@@ -415,13 +416,14 @@ namespace GoF2Remake.Flight
                     var mount = mounts[slot % mounts.Count];
                     gun.launchTurn = mount.LaunchTurn;
                     gun.homingDelayMs = Mathf.Max(0, mount.lockDelayMs);
+                    gun.launchSpreadDeg = mount.LaunchSpread;
                 }
                 gun.Ignores = t => t.playerProof;   // multiplayer: through squadmates
                 if (!secondary)
                 {
                     // Level::createPlayer: damage = int(attr9 * damageFactor), reload = int(attr11 * fireRate), type-0 items only.
-                    gun.damage = (int)(gun.damage * damageFactor);
-                    gun.reloadMs = Mathf.Max(1f, (int)(gun.reloadMs * fireRate));
+                    gun.damage = (int)(gun.damage * damageFactor * Career.More(Perk.Gunnery));   // remake: the career's Gunnery
+                    gun.reloadMs = Mathf.Max(1f, (int)(gun.reloadMs * fireRate * Career.Less(Perk.RapidLoader)));   // ... and Rapid Loader
                 }
                 if (gun.isBeam) gun.AutoAim = BeamTarget;
                 if (gun.beamRadius > 0f) gun.BeamSweeps = t => t.isShip ? t.hostileToPlayer || t == LockTarget : !t.friendToPlayer;   // remake mods: a wide beam
@@ -466,6 +468,7 @@ namespace GoF2Remake.Flight
             var rig = new Rig { visuals = new GunRig(gun, WeaponFx.Load(gun.itemIndex), fxRoot, FirePose) };
             rig.visuals.Tint(WeaponTint.For(Database.Shared.Item(gun.itemIndex), WeaponTint.PlayerColor()));   // the build's weapon colour
             rig.visuals.EnableTrails();   // RocketGun::setRadar: the player's rockets / missiles / thermo shots trail smoke
+            rig.visuals.EnableMuzzleLights();   // remake (#386): lit only while the option is on
             var fx = rig.fx;
             // Remake mods: a kit ship's weapon model may bring its own sound (its shots, or a loop while held).
             rig.modSound = GoF2Remake.Modding.ModShipSounds.Weapon(Session.ShipIndex, Database.Shared.Item(gun.itemIndex));
@@ -527,7 +530,7 @@ namespace GoF2Remake.Flight
             if (SelectedSecondary < 0) return false;
             foreach (var r in rigs)
             {
-                if (!r.gun.isSecondary || r.gun.itemIndex != SelectedSecondary || r.ammo == null || !r.ammo.HasAmmo) continue;
+                if (!r.gun.isSecondary || r.gun.itemIndex != SelectedSecondary || r.ammo == null || !r.ammo.HasAmmo || Banned(r.gun)) continue;
                 if (r.gun.kind == Gun.Kind.Sentry && !SentryGun.CanDeploy) return false;   // Level+0x6c > 2: refused, no cost
                 if (Cheats.NoSecondaryCooldown) r.gun.reloadAcc = r.gun.WaitMs + 1f;   // remake debug: reloaded at once
                 int b = Fire(r.gun);
@@ -555,6 +558,32 @@ namespace GoF2Remake.Flight
         }
 
         /// <summary>Remake: the next mounted secondary item (the original picks it in the HUD quick menu).</summary>
+        /// <summary>Remake (players' request 2026-10-16: "2 lasers and 2 EMPs and choose which to use, like your wingmen"):
+        /// which primaries the fire button fires: 0 all (the original), 1 the damage guns, 2 the EMP guns. Kept per flight.</summary>
+        public int PrimaryGroup { get; private set; }
+
+        /// <summary>Remake: a session bans the gun's item (GameHooks.SessionItemBanned, the server's "banitems").</summary>
+        static bool Banned(Gun g) => GameHooks.SessionItemBanned != null && GameHooks.SessionItemBanned(g.itemIndex);
+
+        /// <summary>A primary that only disables (EMP damage, no hull damage).</summary>
+        public static bool IsEmpGun(Gun g) => g.emp > 0f && g.damage <= 0f;
+
+        /// <summary>The fire button fires this primary (PrimaryGroup).</summary>
+        public static bool InGroup(int group, Gun g) => group == 0 || (group == 2) == IsEmpGun(g);
+
+        /// <summary>The "Switch primary weapons" key: all -> the damage guns -> the EMP guns -> all, only with both kinds
+        /// mounted; the HUD names the choice.</summary>
+        public void CyclePrimaryGroup()
+        {
+            bool emp = false, dmg = false;
+            foreach (var r in rigs) if (!r.gun.isSecondary) { if (IsEmpGun(r.gun)) emp = true; else dmg = true; }
+            if (!emp || !dmg) { PrimaryGroup = 0; return; }
+            PrimaryGroup = (PrimaryGroup + 1) % 3;
+            GetComponent<Navigation>()?.Post(PrimaryGroup == 0 ? Localization.Extra("primaryGroupAll", "Primary weapons: all")
+                : PrimaryGroup == 1 ? Localization.Extra("primaryGroupDamage", "Primary weapons: damage guns")
+                : Localization.Extra("primaryGroupEmp", "Primary weapons: EMP guns"));
+        }
+
         public void CycleSecondary()
         {
             var items = new List<int>();
@@ -600,6 +629,7 @@ namespace GoF2Remake.Flight
             if (!halted && !TurretView && useBuiltInInput && fireSecondaryAction.WasReleasedThisFrame() && !secondaryLatched) FireSecondary();
             if (!secondaryPressed) secondaryLatched = false;
             if (!Navigation.PressesBlocked && useBuiltInInput && cycleSecondaryAction.WasPressedThisFrame()) CycleSecondary();
+            if (!Navigation.PressesBlocked && useBuiltInInput && primaryGroupAction.WasPressedThisFrame()) CyclePrimaryGroup();
 
             if (liberator != null) UpdateLiberator(dtMs);
             var cam = Camera.main;
@@ -619,22 +649,22 @@ namespace GoF2Remake.Flight
             foreach (var r in rigs)
             {
                 var gun = r.gun;
-                if (!gun.isSecondary) gun.Charge(dtMs, primaryHeld);   // remake mods: a charge-up (chargeMs)
-                if (!gun.isSecondary && primaryHeld && gun.Charged)
+                bool fires = primaryHeld && InGroup(PrimaryGroup, gun) && !Banned(gun);   // remake: the chosen primaries (PrimaryGroup), not a session's banned one
+                if (!gun.isSecondary) gun.Charge(dtMs, fires);   // remake mods: a charge-up (chargeMs)
+                if (!gun.isSecondary && fires && gun.Charged)
                 {
                     // Remake debug: reloaded as fast as the bullet pool sustains (every frame emptied it in a burst).
                     if (Cheats.NoPrimaryCooldown && gun.reloadAcc >= gun.SustainedReloadMs) gun.reloadAcc = gun.WaitMs + 1f;
                     int b = Fire(gun);
                     if (b >= 0) OnShot(r, Sounds(r));
                 }
-                gun.Update(dtMs, Target.All, homing);
+                BulletBatch.Update(gun, dtMs, Target.All, homing, r.visuals, cam, transform.forward);   // (+ the visuals; the rig reads no reload)
                 // remake (2026-11-04): overheated guns reload at Overheat.DamagedFactor (a rift's Overheated Systems)
                 if (!gun.isSecondary && GoF2Remake.Flight.Overheat.Hot(GoF2Remake.Flight.Overheat.Slot.Primary))
                     gun.reloadAcc -= dtMs * (1f - GoF2Remake.Flight.Overheat.DamagedFactor);
-                r.visuals.UpdateVisuals(dtMs, cam, transform.forward);
                 if (r.loop != null)
                 {
-                    bool firing = primaryHeld && !gun.isSecondary && Sounds(r);
+                    bool firing = primaryHeld && !gun.isSecondary && InGroup(PrimaryGroup, gun) && Sounds(r);
                     if (firing)
                     {
                         // Held again while ending: it just carries on.
@@ -650,6 +680,7 @@ namespace GoF2Remake.Flight
                     else if (r.loop.isPlaying || r.releasing) UpdateLoopRelease(r, Time.unscaledDeltaTime * 1000f);
                 }
             }
+            UpdateSeekLoop();
         }
 
         /// <summary>Player::resetGunDelay(0) (PlayerEgo::dockToAsteroid / approachDockingPoint / dockToDockingPoint /
@@ -666,6 +697,26 @@ namespace GoF2Remake.Flight
         {
             var t = LockTarget;
             return t != null && t.Alive && !t.cloaked ? t : null;
+        }
+
+        /// <summary>The beta bra launchers (Gun.seekNearest, wiki "Glitches"): the tractor beam's loop repeats while one of
+        /// their shots flies.</summary>
+        AudioSource seekLoop;
+        void UpdateSeekLoop()
+        {
+            bool flying = false;
+            foreach (var r in rigs) if (r.gun.seekNearest && r.gun.AnyActive()) { flying = true; break; }
+            if (!flying) { if (seekLoop != null && seekLoop.isPlaying) seekLoop.Stop(); return; }
+            if (seekLoop == null)
+            {
+                seekLoop = gameObject.AddComponent<AudioSource>();
+                seekLoop.playOnAwake = false;
+                seekLoop.loop = true;
+                seekLoop.spatialBlend = 0f;
+                seekLoop.clip = GoF2Remake.Modding.ModSounds.Get(CombatAssets.Load()?.tractorLoop);
+            }
+            seekLoop.volume = Settings.SfxVolume;
+            if (seekLoop.clip != null && !seekLoop.isPlaying) seekLoop.Play();
         }
         ShipController shipController;
         /// <summary>Where the shots leave: the banked, tilted model (ShipController.visualModel) when the ship has one, so
@@ -749,6 +800,7 @@ namespace GoF2Remake.Flight
                 if (t == null || t == owner || !t.Alive || t.untargetable || !t.isActiveAndEnabled || t.playerProof) continue;   // multiplayer: squadmates
                 if (t.isAsteroid) continue;   // the remake's beams took a rock near the crosshair while fighting
                 if (smart && t.isShip && !t.hostileToPlayer && t != LockTarget) continue;
+                if (t.netPilot && !Settings.BeamAimPlayers) continue;   // remake: the session's rule (lasers in PvP)
                 var d = t.transform.position - transform.position;
                 if (t.isShip ? d.magnitude >= BeamRangeUnits * M
                              : Mathf.Abs(d.x) >= BeamObjectCubeUnits * M || Mathf.Abs(d.y) >= BeamObjectCubeUnits * M || Mathf.Abs(d.z) >= BeamObjectCubeUnits * M) continue;
@@ -853,7 +905,7 @@ namespace GoF2Remake.Flight
         {
             var gun = r.gun;
             r.visuals.ShowBlast(point, transform.forward);
-            if (gun.kind == Gun.Kind.ScatterGun) return;
+            if (gun.scatter) return;
             if (gun.kind == Gun.Kind.Nuke) Session.BombsDetonated++;   // Status+200
             if (owner != null && (gun.IsBomb || gun.kind == Gun.Kind.ShockBlast))
             {
@@ -861,137 +913,12 @@ namespace GoF2Remake.Flight
                 float half = gun.magnitude * 0.5f;
                 float d = gun.kind == Gun.Kind.ShockBlast ? 0f : (point - transform.position).magnitude / M;
                 float f = Mathf.Clamp01((half - d) / half * 0.5f) * (gun.kind == Gun.Kind.ShockBlast ? 0.2f : 1f);
-                if (Session.IsExtreme && f > 0f && gun.damage > 0f) owner.Damage((int)(f * gun.damage), false, (transform.position - point).normalized);
+                if ((Session.IsExtreme || Settings.OwnBlastDamage) && f > 0f && gun.damage > 0f) owner.Damage((int)(f * gun.damage), false, (transform.position - point).normalized);
                 // PlayerEgo::addNukeVolatileForce: the volatile goods' meter + 3 f (a nuke at the ship: + 1.5).
                 if (f > 0f) GetComponent<VolatileCargo>()?.Add(3f * f);
             }
             Detonated?.Invoke(point);
         }
 
-        // ---- the Liberator (PlayerEgo::setRocketControl, BombGun guided) ------------------------------------------
-
-        void StartLiberator(Rig r)
-        {
-            liberator = r;
-            Session.LiberatorAsteroids = 0;   // Gun::shootAt 0xb3: a new Liberator starts medal 44's count
-            var ship = GetComponent<ShipController>();
-            if (ship != null) { ship.steeringLocked = true; ship.CenterMouse(); }   // the rocket starts straight
-            if (liberatorAnchor == null) liberatorAnchor = new GameObject("Liberator camera target").transform;
-            PlaceLiberatorAnchor();
-            var chase = Camera.main != null ? Camera.main.GetComponent<ChaseCamera>() : null;
-            if (chase != null)
-            {
-                chase.follow = liberatorAnchor;
-                chase.followOffset = new Vector3(0f, 450f, -1400f) * M;
-                chase.followLookOffset = new Vector3(0f, 0f, 1700f) * M;
-                chase.followRigid = false;
-                chase.followUsesUp = false;
-                chase.constantRumble = 0.2f;
-            }
-            if (r.fx != null && r.fx.engineLoop != null)
-            {
-                if (liberatorLoop == null)
-                {
-                    liberatorLoop = gameObject.AddComponent<AudioSource>();
-                    liberatorLoop.loop = true;
-                    liberatorLoop.playOnAwake = false;
-                    liberatorLoop.spatialBlend = 0f;
-                }
-                liberatorLoop.clip = GoF2Remake.Modding.ModSounds.Get(r.fx.engineLoop);
-                liberatorLoop.volume = LiberatorVolume;
-                liberatorLoop.Play();
-                if (liberatorExtra == null)
-                {
-                    liberatorExtra = gameObject.AddComponent<AudioSource>();
-                    liberatorExtra.loop = true;
-                    liberatorExtra.playOnAwake = false;
-                    liberatorExtra.spatialBlend = 0f;
-                }
-                liberatorExtra.clip = GoF2Remake.Modding.ModSounds.Get(r.fx.engineLoopExtra);
-                liberatorBank = 0f;   // PlayerEgo::setRocketControl: +0x198 = 0
-                UpdateLiberatorSound(0f);
-            }
-        }
-
-        void UpdateLiberator(float dtMs)
-        {
-            if (!liberator.gun.BombInFlight || (owner != null && !owner.Alive)) { EndLiberator(); return; }
-            var ship = GetComponent<ShipController>();
-            if (!Navigation.InputHalted && !Blocked)
-            {
-                // Remake: steered as seen through the camera, which follows the rocket upright (world up, like the
-                // original's TargetFollowCamera::useTargetsUpVector(false)): stick right turns it right on screen, stick
-                // up up, whatever the ship's roll at launch (turned about the rocket's own up and right, a Liberator fired
-                // upside down steered mirrored); the flight's invert options apply.
-                var stick = ship != null ? ship.SteerInput : Vector2.zero;
-                if (ship != null) stick = new Vector2(ship.invertYaw ? -stick.x : stick.x, ship.invertPitch ? -stick.y : stick.y);
-                var cam = Camera.main;
-                if (cam != null) liberator.gun.SteerBullet(0, stick, dtMs, LiberatorTurnRadPerMs, cam.transform.up, cam.transform.right);
-                else liberator.gun.SteerBullet(0, stick, dtMs, LiberatorTurnRadPerMs);
-            }
-            PlaceLiberatorAnchor();
-            UpdateLiberatorSound(dtMs);
-        }
-
-        // 1116 (the FEV's LGCY data), event volume 0.121, "load" never set (gain 0.7).
-        static float LiberatorVolume => 0.121f * 0.7f * Sfx.EventGain * Settings.SfxVolume;
-
-        /// <summary>BombGun::update 0x17116c: parameter 0 "Vertical" = PlayerEgo::getRocketBanking * 0.2, the banking growing
-        /// by dt * stick x * 0.01 (PlayerEgo::right / left, +0x198), clamped 0..1 by FMOD: it pitches the Liberator engine
-        /// x0.891 -> x1.122 and adds EngineDLC_06 from 0.336.</summary>
-        void UpdateLiberatorSound(float dtMs)
-        {
-            if (liberatorLoop == null) return;
-            var ship = GetComponent<ShipController>();
-            if (ship != null && !Navigation.InputHalted && !Blocked) liberatorBank += dtMs * ship.SteerInput.x * 0.01f;
-            float v = Mathf.Clamp01(liberatorBank * 0.2f);
-            liberatorLoop.pitch = Mathf.Pow(2f, 8f * Mathf.Lerp(0.479167f, 0.520833f, v) - 4f) * TimeExtender.SoundPitch;
-            liberatorLoop.volume = LiberatorVolume;
-            if (liberatorExtra == null || liberatorExtra.clip == null) return;
-            liberatorExtra.volume = LiberatorVolume;
-            bool on = liberatorLoop.isPlaying && v >= 0.336146f && v <= 0.99578f;
-            if (on && !liberatorExtra.isPlaying) liberatorExtra.Play();
-            else if (!on && liberatorExtra.isPlaying) liberatorExtra.Stop();
-        }
-
-        /// <summary>BombGun+0xe8: a helper at the missile + its direction * 350, carrying the missile's orientation.</summary>
-        void PlaceLiberatorAnchor()
-        {
-            ref var b = ref liberator.gun.bullets[0];
-            GuidedRocket = b.position;
-            var dir = b.velocity.sqrMagnitude > 1e-9f ? b.velocity.normalized : transform.forward;
-            liberatorAnchor.SetPositionAndRotation(b.position + dir * 350f * M, Quaternion.LookRotation(dir, b.up));
-        }
-
-        /// <summary>LevelScript: isInRocketControl -> setRocketControl(null) + PlayerEgo::killLiberator (a cutscene takes over).</summary>
-        public void KillLiberator()
-        {
-            if (liberator == null) return;
-            liberator.gun.RemoveAll();
-            EndLiberator();
-        }
-
-        /// <summary>Detonation: LevelScript::resetCamera, setRocketControl(null), the loop stops.</summary>
-        void EndLiberator()
-        {
-            liberator = null;
-            GuidedRocket = null;
-            var ship = GetComponent<ShipController>();
-            if (ship != null) { ship.steeringLocked = false; ship.CenterMouse(); }   // the ship doesn't turn with the rocket's last steer
-            var chase = Camera.main != null ? Camera.main.GetComponent<ChaseCamera>() : null;
-            if (chase != null && chase.follow == liberatorAnchor)
-            {
-                chase.follow = null;
-                chase.constantRumble = 0f;
-                chase.Snap();
-            }
-            if (liberatorLoop != null) liberatorLoop.Stop();
-            if (liberatorExtra != null) liberatorExtra.Stop();
-        }
-
-        void StopLoops()
-        {
-            foreach (var r in rigs) if (r.loop != null) r.loop.Stop();
-        }
     }
 }

@@ -35,6 +35,8 @@ namespace GoF2Remake.World
         public int Security { get; private set; }
         public int StationIndex { get; private set; }
         public Vector3 StationPosition { get; private set; }
+        /// <summary>The orbit has a station (StationPosition): a crew pilot can haul to it (Data.Crew).</summary>
+        public bool HasStation { get; private set; }
         /// <summary>Radar+0x1b8: hostile living ships (0 without a scanner).</summary>
         public int HostileCount { get; private set; }
         public event Action<string> Message;
@@ -74,6 +76,7 @@ namespace GoF2Remake.World
             if (hasScanner) Session.BlindKills = 0;
             Session.EmpDisabledNow = Session.RocketAsteroids = 0;
             if (station != null) StationPosition = station.transform.position;
+            HasStation = station != null;
 
             fxRoot = new GameObject("NPC weapon fx").transform;
             fxRoot.SetParent(transform, false);
@@ -136,7 +139,7 @@ namespace GoF2Remake.World
         /// yet (a jumper, one asleep or held by a script), what the arrival alone can decide (a Most Wanted criminal, an event), a
         /// turret or a part on a hull, a fleet battle's. What this leaves out, or whose model isn't ready, grows in instead
         /// (ArrivalScale.Add), and enemies wait for the warp's end.</summary>
-        public static bool Carried(SpawnSpec spec) => !Enemy(spec) && !spec.startsDead && !spec.inactive && !spec.asleep && spec.wantedIndex < 0 && spec.pirateEvent == 0
+        public static bool Carried(SpawnSpec spec) => !Enemy(spec) && !spec.startsDead && !spec.inactive && !spec.asleep && spec.wantedIndex < 0 && spec.pirateEvent == 0 && spec.randomEvent == 0
             && spec.turretAssembly == null && spec.capitalHost == null && spec.battleFoe == null;
 
         /// <summary>A ship that will be hostile as it comes in (NpcShip's targeting, by the race and flags it starts with).</summary>
@@ -284,31 +287,73 @@ namespace GoF2Remake.World
         /// hull at least; unarmed in a Challenge. Not at campaign 158.</summary>
         public void SpawnWingmen(Transform player, bool unarmed)
         {
+            flyingCrew.Clear();
             var names = Session.Wingmen;
-            if (names == null || names.Count == 0 || player == null || Session.CampaignMission == 158) return;
+            var crew = Crew.Flying();   // remake (SavedGameRules.Crew): the paid crew after the hired guns
+            if ((names == null || names.Count == 0) && crew.Count == 0 || player == null || Session.CampaignMission == 158) return;
             // Level::createWingmen: not in the supernova system (27) either, before campaign 0x9e.
             if (!Session.FreePlay && Session.CampaignMission < 0x9e && (db.Stations.Find(s => s.index == StationIndex)?.system ?? -1) == 27) return;
             int race = Session.WingmanRace;
-            float[] right = { -1000f, 2000f, 0f };
-            for (int i = 0; i < Mathf.Min(3, names.Count); i++)
+            float[] right = { -1000f, 2000f, 0f, 0f };
+            float[] up = { 0f, 0f, 1000f, -1000f };
+            int hired = Mathf.Min(3, names?.Count ?? 0);
+            for (int i = 0; i < hired + crew.Count && i < Crew.MaxSlots; i++)
             {
-                var state = UnityEngine.Random.state;
-                UnityEngine.Random.InitState(5 * names[i].Length);
-                int ship = NpcTables.RandomFighter(race <= 3 || Modding.ModRaces.Is(race) ? race : Standing.Pirate);   // races 4-7: the pirate pool
-                UnityEngine.Random.state = state;
-                // remake mods (wingmen.json): a mod crew flies its own ships (one no longer there: the game's way)
-                if (i < Session.WingmanShips.Count && Session.WingmanShips[i] >= 0 && db.Ship(Session.WingmanShips[i]) != null) ship = Session.WingmanShips[i];
-                var pos = player.position + (player.right * right[i] - player.forward * 2000f + Vector3.up * (i == 2 ? 1000f : 0f)) * 0.05f;
+                var m = i >= hired ? crew[i - hired] : null;
+                int ship = m != null ? m.ship : HiredGunShip(db, i);
+                var pos = player.position + (player.right * right[i] - player.forward * 2000f + Vector3.up * up[i]) * 0.05f;
                 var spec = new SpawnSpec
                 {
-                    group = NpcGroup.Wingman, race = race, ship = ship, alwaysFriend = true, noLoot = true, name = names[i],
-                    position = OrbitScale.ToGame(pos), hitpoints = Mathf.Max(600, NpcTables.Hull(0, ship)),
+                    group = NpcGroup.Wingman, race = m != null ? m.race : race, ship = ship, alwaysFriend = true, noLoot = true, name = m != null ? m.name : names[i],
+                    position = OrbitScale.ToGame(pos), hitpoints = m != null ? Crew.Hull(db, m) : Mathf.Max(600, NpcTables.Hull(0, ship)),
                 };
+                if (m != null)
+                {
+                    var (cap, recharge) = Crew.Shield(db, m);
+                    spec.shield = cap;
+                    spec.shieldRechargeMs = (int)recharge;
+                    spec.turretItems = unarmed ? new List<int>() : Crew.Turrets(db, m);   // their turret items, as the player's
+                }
                 var s = Create(spec);
                 s.transform.rotation = player.rotation;
                 s.MakeWingman(i, !unarmed);
+                if (m != null) { s.MakeCrew(m); flyingCrew.Add(m); }
             }
             ConnectPlayers();
+        }
+
+        /// <summary>Level::createWingmen's hull for hired wingman 'i': a fighter of their race from a generator seeded with 5 x
+        /// the name's length (each flies the same ship everywhere); remake mods: a mod crew's own ship. -1 = no such wingman.</summary>
+        public static int HiredGunShip(Database db, int i)
+        {
+            var names = Session.Wingmen;
+            if (names == null || i < 0 || i >= names.Count) return -1;
+            int race = Session.WingmanRace;
+            var state = UnityEngine.Random.state;
+            UnityEngine.Random.InitState(5 * names[i].Length);
+            int ship = NpcTables.RandomFighter(race <= 3 || Modding.ModRaces.Is(race) ? race : Standing.Pirate);   // races 4-7: the pirate pool
+            UnityEngine.Random.state = state;
+            // remake mods (wingmen.json): a mod crew flies its own ships (one no longer there: the game's way)
+            if (i < Session.WingmanShips.Count && Session.WingmanShips[i] >= 0 && db.Ship(Session.WingmanShips[i]) != null) ship = Session.WingmanShips[i];
+            return ship;
+        }
+
+        /// <summary>Remake (Data.Crew): the crew pilots flying in this orbit.</summary>
+        public List<CrewMember> FlyingCrew => flyingCrew;
+
+        /// <summary>Remake (Data.Crew): a frame of the crew's clocks; a level from flight time is said by its pilot.</summary>
+        public void TickCrew(float dtMs)
+        {
+            if (!Crew.Enabled) return;
+            var levelled = Crew.Tick(dtMs, flyingCrew);
+            if (levelled == null) return;
+            foreach (var w in LivingWingmen) if (w.CrewPilot != null && levelled.Contains(w.CrewPilot)) w.CrewLevelUp();
+        }
+
+        /// <summary>Remake (Data.Crew): the player's kill gives the crew flying half the experience.</summary>
+        void CrewAssists()
+        {
+            foreach (var w in LivingWingmen) w.CrewAssist();
         }
 
         public List<NpcShip> LivingWingmen => Ships.FindAll(s => s.IsWingman && !s.Gone && s.Current == NpcShip.State.Fly);
@@ -317,7 +362,10 @@ namespace GoF2Remake.World
         public void CommandWingmen(int command, Target locked, Route playerRoute)
         {
             if (command == 0) Session.WingmanShowEmp = !Session.WingmanShowEmp;   // Status+0xf8
-            foreach (var w in LivingWingmen) w.WingmanCommand(command, locked, playerRoute);
+            // remake (Data.Crew): the menu's addressee (Crew.OrdersTo, null = everyone); the toggles are the pilots' own
+            var to = Crew.OrdersTo;
+            if (Crew.IsToggle(command)) { Crew.Toggle(to != null ? new List<CrewMember> { to } : flyingCrew, command); return; }
+            foreach (var w in LivingWingmen) if (to == null || w.CrewPilot == to) w.WingmanCommand(command, locked, playerRoute);
         }
 
         /// <summary>Level::createShip for a campaign level: one ship; call ConnectPlayers once all are spawned.</summary>
@@ -337,7 +385,8 @@ namespace GoF2Remake.World
             {
                 s.enemies.Clear();
                 if (Player != null && s.Race != playerExemptRace) s.enemies.Add(Player);
-                if (freeFlight && s.Race == Standing.Specter) continue;
+                // (Remake: a random event's Specters hunt its freighters too, TrafficRandomEvents.)
+                if (freeFlight && s.Race == Standing.Specter && s.Spec.randomEvent == 0) continue;
                 // Remake (a player's report): a wreck held at its end (deadButSelectable: the Supernova's hidden-blueprint freighters, mods'
                 // derelicts) is nobody's target; the Terran one at Wah'norr drew the orbit's Vossk onto it (invulnerable decor).
                 // Level::connectPlayers 0xcc330: race != shooter's race, or the shooter is a wingman (every other ship is in a
@@ -366,6 +415,8 @@ namespace GoF2Remake.World
             public int speakerId = -1;  // a story speaker (9 Pirate Boss)
             public string character;    // a mod's character ("mod_id:id", Modding.ModCharacters): its portrait
             public string voice;        // Globals::getDialogueSoundId (the story's radio calls)
+            public bool hiss;           // remake (Data.Crew): radio static under it (a crew pilot's death)
+            public bool now;            // remake: shown at once, without the radio's 2 s delay
         }
 
         /// <summary>Status::getMission (Status+400) is not empty: the orbit is a story level's or the freelance mission's
@@ -416,6 +467,9 @@ namespace GoF2Remake.World
         /// <summary>Remake mods (Data.WingmanCrew's radio): ms before a wingman speaks again; the player-down line said.</summary>
         float wingmanQuietMs, tailScanMs, tailQuietMs;
         bool playerDownSaid;
+        /// <summary>Remake (Data.Crew): ms before a crew pilot speaks again; the crew flying in this orbit.</summary>
+        float crewQuietMs;
+        readonly List<CrewMember> flyingCrew = new List<CrewMember>();
         bool lomaAskPending;
         int lomaToll, lomaPercent;
 
@@ -453,12 +507,14 @@ namespace GoF2Remake.World
             float dtMs = Time.deltaTime * 1000f;
             Navigation.SyncMusic(music, ref musicHeld);   // on through conversations, paused by the pause menu
             UpdateOrbit(dtMs);
+            UpdateGate(dtMs);   // remake: ships through the jumpgate (TrafficGate)
             UpdateAlienAttackers(dtMs);
             UpdateChatter(dtMs);
             UpdateLomaToll();
             UpdateConvoy();
             UpdateWanted();
             UpdatePirateEvent(dtMs);
+            UpdateRandomEvent(dtMs);   // remake (Data.RandomEvents)
             int hostiles = 0;
             if (hasScanner)
                 foreach (var s in Ships)
@@ -483,6 +539,14 @@ namespace GoF2Remake.World
 
         NpcShip wantedShip;
         bool wantedUncovered, wantedAttacked, wantedSurrendered;
+        bool wantedEscapeTried;            // remake option "Reworked Most Wanted": its one try at jumping away (UpdateWantedEscape) ...
+        float wantedEscapeAt = -1f;        // ... and when the jump drive is charged (Time.time; -1 = not charging)
+        bool wantedChargeHeard;            // ... its charge sound played (the last CapitalRetreat.ChargeMs)
+        const float WantedJumpFxMeters = 70f;   // a fleeing criminal's jump flash at full size for a hull this long (CapitalRetreat's)
+        // remake option "Reworked Most Wanted": its radio in the fight (UpdateWantedChatter, Data.WantedHunt.FightRadio)
+        readonly WantedHunt.FightRadio wantedRadio = new WantedHunt.FightRadio();
+        float wantedPrevHull = -1f;
+        int wantedEscortsAlive = -1;
         int damageAfterSurrender;
         /// <summary>The player's radar ship lock (CombatRadar.Locked), set by the level: locking the criminal uncovers it.</summary>
         public Func<Target> LockedTarget;

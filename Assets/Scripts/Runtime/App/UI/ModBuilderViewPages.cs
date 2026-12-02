@@ -23,6 +23,8 @@ namespace GoF2Remake.UI
             hardpoints.style.display = n == 1 ? DisplayStyle.Flex : DisplayStyle.None;
             loadout.style.display = n == 2 ? DisplayStyle.Flex : DisplayStyle.None;
             if (n != 1) placing = -1;
+            // A Discord request (2026-12-01, fat fingers on a phone): a ship's hardpoints show and move on their own tab only.
+            if (kind == ModBuilder.Kind.Ships) gizmo.gameObject.SetActive(n == 1);
         }
         void RebuildShips()
         {
@@ -96,6 +98,7 @@ namespace GoF2Remake.UI
                 Note(ship, string.Format(T("mbOriginalStats", "Original: {0} hull, {1} t, handling {2}, {3}."), original.armor, original.cargo,
                                          Mathf.RoundToInt(original.handling), ItemInfo.Credits(original.price)));
             BuildShipMore(s);
+            BuildShipBuiltIn(s);
             BuildShipFlight(s);
             BuildShipIcon(s);
             if (s.IsKitShip) { BuildKitShipSection(s); return; }   // its look is the kit's parts, its height over the pad measured
@@ -141,6 +144,21 @@ namespace GoF2Remake.UI
                 Add(srow, new Label(T("mbScale", "Scale")), "mbv-inline-label");
                 Act(srow, "−10%", () => ResizeModel(s, Mathf.Max(50f, Mathf.Round(s.ModelLength / 1.1f))));
                 Act(srow, "+10%", () => ResizeModel(s, Mathf.Min(200000f, Mathf.Round(s.ModelLength * 1.1f))));
+                // A Discord request (2026-12-01): the size against the file's own (1 m in Blender = 1 m in the game), and a
+                // button back to it; the length above is what the model is fitted to.
+                var fileRow = Add(ship, new VisualElement(), "mbv-row");
+                var fileScale = Add(fileRow, new Label(), "mbv-inline-label");
+                float HullScale() { var h = HullOf(boundTransform); return h != null && !reloading ? h.localScale.x : 0f; }
+                void ShowFileScale() => fileScale.text = HullScale() is float f && f > 0f
+                    ? string.Format(T("mbFileScale", "{0}% of the model file's size"), (f * 100f).ToString(f < 0.1f ? "0.##" : "0.#"))
+                    : T("mbFileScaleWait", "Size against the file: once the ship is built");
+                ShowFileScale();
+                fileScale.schedule.Execute(ShowFileScale).Every(500);
+                Act(fileRow, T("mbFileScale100", "100% (the file's size)"), () =>
+                {
+                    float f = HullScale();
+                    if (f > 0f) ResizeModel(s, Mathf.Clamp(Mathf.Round(s.ModelLength / f * 100f) / 100f, 50f, 200000f));
+                });
                 // The model's orientation in its file: a turn about each axis in 90 deg steps (Unity Euler x / y / z).
                 void TurnRow(string key, string english, Func<float> get, Action<float> set)
                 {
@@ -316,6 +334,13 @@ namespace GoF2Remake.UI
             BuildHardpointsPage();
         }
         /// <summary>The model sized to 'length' (nose to tail); its hardpoints scale with it about the model's origin.</summary>
+        /// <summary>The built ship's model (ModShipBuilder's "hull"), null before it is built.</summary>
+        static Transform HullOf(Transform ship)
+        {
+            if (ship == null) return null;
+            foreach (var t in ship.GetComponentsInChildren<Transform>(true)) if (t.name == "hull") return t;
+            return null;
+        }
         void ResizeModel(ProjectShip s, float length)
         {
             float k = length / Mathf.Max(1f, s.ModelLength);
@@ -355,6 +380,8 @@ namespace GoF2Remake.UI
                 b.EnableInClassList("mbv-type-button--on", placing == type);
             }
             Note(hardpoints, T("mbPointsHelp", "Drag a point or its arrows (Ctrl snaps). Drag elsewhere to turn, wheel to zoom. Delete removes, M mirrors."));
+            FlagButton(Row(hardpoints), T("mbLockPoints", "Lock the hardpoints (dragging turns the view only)"), mountsLocked, v => mountsLocked = v,
+                () => { if (gizmo.Selected >= 0) { gizmo.Selected = -1; gizmo.Refresh(); } });
 
             for (int t = 0; t < 3; t++)
             {
@@ -406,6 +433,18 @@ namespace GoF2Remake.UI
             Act(acts, T("mbMirror", "Mirror"), Mirror);
             Act(acts, T("mbCentre", "Centre X"), () => { m.position_engine[0] = 0; OnMountEdited(m.slotType); RefreshPoints(); });
             Act(acts, T("mbDelete", "Delete"), DeleteSelected, "mbv-danger");
+            if (type <= 2)
+            {
+                // Remake (players' request 2026-11-13, "Third type of hardpoint"): the only items this mount's slot takes.
+                Text(selectedBox, T("mbAccepts", "Takes only (items, comma-separated; empty = any)"),
+                    m.accepts != null ? string.Join(", ", m.accepts) : "", 400, v =>
+                    {
+                        var list = v.Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+                        m.accepts = list.Length > 0 ? list : null;
+                        OnMountEdited(m.slotType);
+                    });
+                Note(selectedBox, T("mbAcceptsNote", "Item numbers or mod:id keys. The player's slot on this mount takes only these."));
+            }
             if (type == 4)
             {
                 // External docking hardpoints carry a full attachment orientation, like the station-side docking point.
@@ -422,6 +461,31 @@ namespace GoF2Remake.UI
                 Float(selectedBox, T("mbDockingRotY", "Rotation Y (degrees)"), Rotation(1), -180f, 180f, v => SetRotation(1, v));
                 Float(selectedBox, T("mbDockingRotZ", "Rotation Z (degrees)"), Rotation(2), -180f, 180f, v => SetRotation(2, v));
                 Note(selectedBox, T("mbDockingOrientationNote", "The ship is aligned so this hardpoint matches the station's manually placed docking point."));
+            }
+            if (type == 1)
+            {
+                // Remake (Discord 2026-11-12, PR #347; ships.json only before): a secondary mount's launch direction (Euler
+                // degrees in the ship's frame; a quaternion written by hand is left alone) and its lock delay.
+                Heading(selectedBox, T("mbLaunchDirection", "Launch direction"));
+                if (m.launchRotation != null && m.launchRotation.Length >= 4)
+                    Note(selectedBox, T("mbLaunchQuaternion", "Set as a quaternion in ships.json: edit it there."));
+                else
+                {
+                    float Launch(int axis) => m.launchRotation != null && m.launchRotation.Length > axis ? m.launchRotation[axis] : 0f;
+                    void SetLaunch(int axis, float value)
+                    {
+                        var r = new[] { Launch(0), Launch(1), Launch(2) };
+                        r[axis] = value;
+                        m.launchRotation = r[0] == 0f && r[1] == 0f && r[2] == 0f ? null : r;   // straight ahead: none written
+                        OnMountEdited(1);
+                    }
+                    Float(selectedBox, T("mbLaunchRotX", "Pitch (degrees)"), Launch(0), -180f, 180f, v => SetLaunch(0, v));
+                    Float(selectedBox, T("mbLaunchRotY", "Yaw (degrees)"), Launch(1), -180f, 180f, v => SetLaunch(1, v));
+                    Float(selectedBox, T("mbLaunchRotZ", "Roll (degrees)"), Launch(2), -180f, 180f, v => SetLaunch(2, v));
+                }
+                Float(selectedBox, T("mbLaunchSpread", "Random spread (degrees)"), m.LaunchSpread, 0f, 180f, v => { m.launchSpread = v; OnMountEdited(1); });
+                Int(selectedBox, T("mbLockDelay", "Lock delay (ms)"), m.lockDelayMs, 0, 60000, v => { m.lockDelayMs = v; OnMountEdited(1); });
+                Note(selectedBox, T("mbLaunchNote", "The player's secondaries leave this mount turned this way (0 = straight ahead), and a homing missile waits this long before it seeks its lock."));
             }
             if (type == 2)
             {
@@ -448,9 +512,24 @@ namespace GoF2Remake.UI
                 });
                 var g = new Vector3(-up.x, up.y, up.z);
                 Note(selectedBox, string.Format(T("mbTurretFacesNote", "Facing {0:0.##}, {1:0.##}, {2:0.##}. Dragging it over the hull turns it to the surface."), g.x, g.y, g.z));
+                Float(selectedBox, T("mbTurretHeading", "Barrels at rest (degrees)"), m.TurretHeading, -180f, 180f, v => { m.turretHeading = v; OnMountEdited(2); });
+                Note(selectedBox, T("mbTurretHeadingNote", "Turns the barrels about the turret's base while it is idle: 0 = toward the nose, 90 = to the right seen from above the turret. It still turns all the way round to aim."));
             }
             if (type == 3)
             {
+                // A Discord request (2026-12-01): the nozzle turned on the hull (WeaponMount.rotation, Euler degrees in the
+                // ship model's frame): the glow disc, the plume and the exhaust styles blow that way.
+                float Turn(int axis) => m.rotation != null && m.rotation.Length > axis && m.rotation.Length < 4 ? m.rotation[axis] : 0f;
+                void SetTurn(int axis, float value)
+                {
+                    var r = new[] { Turn(0), Turn(1), Turn(2) };
+                    r[axis] = value;
+                    m.rotation = r[0] == 0f && r[1] == 0f && r[2] == 0f ? null : r;
+                    OnMountEdited(3);
+                }
+                var turnRow = Row(selectedBox, "mbv-xyz");
+                Add(turnRow, new Label(T("mbNozzleTurn", "Nozzle turn (degrees: pitch, yaw, roll)")), "mbv-inline-label");
+                for (int k = 0; k < 3; k++) { int axis = k; Float(turnRow, "XYZ".Substring(axis, 1), Turn(axis), -180f, 180f, v => SetTurn(axis, v)); }
                 // The flame's box (WeaponMount.glowSize: half width, half height, length) and its outline in it (glowShape).
                 float Size(int k) => m.glowSize != null && m.glowSize.Length > k ? m.glowSize[k]
                                    : k == 0 ? 24f : k == 1 ? Size(0) : 0.87f * 0.5f * (Size(0) + Size(1));
@@ -656,6 +735,7 @@ namespace GoF2Remake.UI
             var c = ProjectShip.Copy(m);
             c.position_engine[0] = -c.position_engine[0];
             if (c.turretUp != null && c.turretUp.Length >= 3) c.turretUp[0] = -c.turretUp[0];   // a side turret faces the other side
+            c.turretHeading = -c.turretHeading;   // barrels turned right on one side turn left on the other
             s.Insert(i + 1, c);
             if (c.slotType < 3 && SlotsFollow && Current.SlotCount(c.slotType) < Current.MountCount(c.slotType)) Current.SetSlotCount(c.slotType, Current.MountCount(c.slotType));
             gizmo.Selected = i + 1;

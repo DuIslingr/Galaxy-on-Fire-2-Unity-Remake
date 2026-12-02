@@ -53,7 +53,16 @@ namespace GoF2Remake.Data
         public static int RaceOfShip(int ship) => ship >= 0 && ship < ShipRace.Length ? ShipRace[ship] : CustomShips.Get(ship)?.race ?? -1;
 
         /// <summary>DAT_00254930 (Item::canBeInstalledMultipleTimes): categories a ship can mount only once.</summary>
-        static readonly HashSet<int> OnePerShip = new HashSet<int> { 8, 9, 10, 13, 14, 15, 16, 17, 18, 19, 21, 26, 27, 28, 29, 33, 35, 37, 38, 41, Flight.CruiseDrive.Kind };
+        static readonly HashSet<int> OnePerShip = new HashSet<int> { 8, 9, 10, 13, 14, 15, 16, 17, 18, 19, 21, 26, 27, 28, 29, 33, 35, 37, 38, 41, Flight.CruiseDrive.Kind, StabilizerKind, SpooferKind };
+
+        /// <summary>Remake: a cargo stabilizer's one-per-ship kind (equipment with volatileDamping, the Ka'ruuk; below
+        /// Flight.Device.KindBase, past the cruise drive's).</summary>
+        public const int StabilizerKind = 1050;
+        /// <summary>Remake: a cargo spoofer's one-per-ship kind (CargoSpoof.IsSpoofer, the Masquerade).</summary>
+        public const int SpooferKind = 1051;
+
+        /// <summary>Remake: equipment that slows the volatile goods (ItemData.VolatileDampingAttr).</summary>
+        public static bool IsStabilizer(ItemData it) => it != null && it.TypeId == 3 && it.Attr(ItemData.VolatileDampingAttr) > 0;
         /// <summary>'category': an item's one-per-ship kind (KindOf), its category for the originals; a device's kind
         /// (Flight.Device.KindBase + type) is one per ship too.</summary>
         public static bool CanInstallMultiple(int category) => !OnePerShip.Contains(category) && category < Flight.Device.KindBase;
@@ -78,6 +87,8 @@ namespace GoF2Remake.Data
         /// kind of its own past the categories: a cruise drive keeps its base's category 18 (the Khador Drive's icon and look)
         /// with a kind of its own, so FirstMounted tells the two apart; a device has one kind per type, whatever its base.</summary>
         public static int KindOf(ItemData it) => it == null ? -1 : IsCruiseDrive(it) ? Flight.CruiseDrive.Kind
+                                               : IsStabilizer(it) ? StabilizerKind
+                                               : CargoSpoof.IsSpoofer(it) ? SpooferKind
                                                : IsDevice(it) ? Flight.Device.KindBase + (int)DeviceType(it) : it.categoryId;
 
         /// <summary>Remake: a drive, the Khador Drive (category 18) or a cruise drive (the Khador Slipstream, a mod's).</summary>
@@ -98,6 +109,13 @@ namespace GoF2Remake.Data
         /// <summary>Remake: the item is the base game's Khador Slipstream and Options > Gameplay "Khador Slipstream" is off
         /// (Settings.KhadorSlipstream): it stays in the hold and on the ship, but does nothing.</summary>
         public static bool SlipstreamOff(int item) => item >= 0 && !Settings.KhadorSlipstream && item == Modding.ModContent.ItemIndexOf(SlipstreamKey);
+
+        /// <summary>Remake: the base game's Ka'ruuk stasis cradle (Modding "Base content").</summary>
+        public const string CradleKey = "gof2:karuuk";
+
+        /// <summary>Remake: the item is the Ka'ruuk and this game has it off (Settings.StasisCradle): no shop or loot has it
+        /// (ModUnlocks.ItemAvailable), and one in the hold or on the ship does nothing (Flight.VolatileCargo).</summary>
+        public static bool CradleOff(int item) => item >= 0 && !Settings.StasisCradle && item == Modding.ModContent.ItemIndexOf(CradleKey);
 
         /// <summary>The mounted cruise drive when it may fly (not a Khador Slipstream switched off), null otherwise.</summary>
         public static ItemData WorkingCruiseDrive(Database db)
@@ -214,8 +232,19 @@ namespace GoF2Remake.Data
         /// compression (attr 22, category 12) % / 100).</summary>
         public static int MaxLoad(Database db)
         {
-            int b = Modding.KitRules.Cargo(db.Ship(Session.ShipIndex), 0) + 30 * Session.ModLevel(1), pct = 0;   // a kit ship's build too
-            foreach (var e in Session.Equipment) { var it = db.Item(e.item); if (it != null && it.categoryId == 12) pct += it.Attr(22); }
+            // remake (Crew.Editing): while a crew ship is equipped the hold is still the player's own ship's (the crew's holds are
+            // their own, CrewMember.cargo)
+            if (Crew.CargoPartner is CrewMember cp) return Crew.HoldOf(db, cp);   // another pilot's hold standing in (crew hold mode)
+            if (Crew.Editing is ParkedShip p) return ShipCargo(db, p.ship, Session.ModLevel(p.mods, 1), p.equipment);
+            int hold = ShipCargo(db, Session.ShipIndex, Session.ModLevel(1), Session.Equipment);
+            return Career.PerksOn ? Mathf.RoundToInt(hold * Career.More(Perk.CargoExpert)) : hold;   // remake: the career's Cargo Expert
+        }
+
+        /// <summary>One ship's hold: its cargo with 'cargoMods' hold upgrades and the compression mounted in 'equipment'.</summary>
+        public static int ShipCargo(Database db, int ship, int cargoMods, List<ItemStack> equipment)
+        {
+            int b = Modding.KitRules.Cargo(db.Ship(ship), 0) + 30 * cargoMods, pct = 0;   // a kit ship's build too
+            foreach (var e in equipment) { var it = db.Item(e.item); if (it != null && it.categoryId == 12) pct += it.Attr(22); }
             return b + (int)(b * pct / 100f);
         }
 
@@ -370,10 +399,15 @@ namespace GoF2Remake.Data
             if (InSupernovaSystem(SystemOf(db, station), station)) stock.agents.Clear();
             AgentGenerator.RefreshKaamoMechanics(db, station, stock.agents);
             AgentGenerator.AddNamedSellers(db, station, stock.agents);
+            Valkyrie.SeatCorny(station, stock.agents);
             // The Kaamo Club never has a dealer (getShipBuyList); a save from a test build that gave it one is cleared.
             if (station == 108 && stock.ships != null) stock.ships.Clear();
             // Status::departStation: at the owned club the storage is the station's stock (one shared list here).
-            if (KaamoClub.StorageAt(station)) stock.items = Session.KaamoItems;
+            if (KaamoClub.StorageAt(station))
+            {
+                Session.LastHome = station;   // remake: hulls kept elsewhere go to the home last docked at
+                stock.items = KaamoClub.Items;   // (the Valkyrie: its own)
+            }
             Freelance.OnEnterStation(stock);
             GameHooks.StockEntered?.Invoke(stock);   // multiplayer: the stock everyone shares replaces it
             return stock;
@@ -384,8 +418,10 @@ namespace GoF2Remake.Data
         public static List<ItemStack> GenerateItems(Database db, int station)
         {
             var list = GenerateItemsOriginal(db, station);
+            int security = GalaxyMap.SecurityOf(db.Systems.Find(x => x.index == SystemOf(db, station)));
             list.RemoveAll(s => !Modding.ModCampaigns.ItemAllowed(db, s.item) || !Modding.ModUnlocks.ItemAvailable(s.item)
-                                || NotInSession(db, s.item));
+                                || NotInSession(db, s.item)
+                                || (!CargoSpoof.SoldAt(security) && CargoSpoof.IsSpoofer(db.Item(s.item))));   // remake: spoofers only in Dangerous systems
             return list;
         }
 

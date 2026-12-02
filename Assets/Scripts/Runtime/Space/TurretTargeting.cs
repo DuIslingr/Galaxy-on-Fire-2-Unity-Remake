@@ -65,6 +65,14 @@ namespace GoF2Remake.Flight
             if (pickAtOnce) pickMs = intervalMs;
         }
 
+        /// <summary>Remake (performance): a Timed pick's first one comes up to a quarter interval early, so the turrets made in
+        /// one frame (a capital ship's) don't all pick in the same frame every 3 s. UnityEngine.Random: not the seeded game
+        /// RNG, so layouts are unaffected.</summary>
+        public void StaggerFirstPick()
+        {
+            if (rule == Rule.Timed) pickMs = UnityEngine.Random.Range(0f, intervalMs * 0.25f);
+        }
+
         /// <summary>The player's lead point: where the target will be (its position + heading * 1500 units).</summary>
         public static Vector3 LeadPoint(Target t) => t.transform.position + t.transform.forward * LeadUnits * M;
 
@@ -87,6 +95,16 @@ namespace GoF2Remake.Flight
             Vector3 relative = aimPoint - from;
             float flightSeconds = InterceptSeconds(relative, velocity, speed, projectileLifetimeMs * 0.001f);
             return aimPoint + velocity * flightSeconds;
+        }
+
+        /// <summary>Remake (the HUD's lead mark, Settings.TargetLead): where a shot from 'from' at this speed meets 't'
+        /// aimed at 'aimPoint', as the turrets lead (its velocity measured frame to frame).</summary>
+        public static Vector3 Intercept(Target t, Vector3 aimPoint, Vector3 from, float speedUnitsPerMs, float lifetimeMs)
+        {
+            float speed = speedUnitsPerMs * M * 1000f;
+            if (t == null || speed <= 1e-5f) return aimPoint;
+            var velocity = VelocityOf(t);
+            return aimPoint + velocity * InterceptSeconds(aimPoint - from, velocity, speed, lifetimeMs * 0.001f);
         }
 
         static Vector3 VelocityOf(Target t)

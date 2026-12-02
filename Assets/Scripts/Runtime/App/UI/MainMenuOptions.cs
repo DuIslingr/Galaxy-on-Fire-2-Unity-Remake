@@ -231,6 +231,9 @@ namespace GoF2Remake.UI
             Set("mpCoopRewardsLabel", Localization.Extra("mpCoopRewards", "Story credits").UiCaps());
             Set("mpCoopRewardsShared", Localization.Extra("mpCoopRewardsShared", "Shared").UiCaps());
             Set("mpCoopRewardsFull", Localization.Extra("mpCoopRewardsFull", "Each in full").UiCaps());
+            Set("mpCoopKaamoLabel", Localization.Get(78).UiCaps());   // the new game's Kaamo Club texts, already in every language
+            Set("mpCoopKaamoOwned", Localization.Extra("kaamoOwned", "Owned from the start").UiCaps());
+            Set("mpCoopKaamoBuy", Localization.Extra("kaamoNotOwned", "Buy it in-game").UiCaps());
             Set("mpModsOff", Localization.Extra("mpDebugOff", "Off").UiCaps());
             Set("mpModsOn", Localization.Extra("mpDebugAllowed", "Allowed").UiCaps());
             ApplyHostMods();
@@ -252,16 +255,16 @@ namespace GoF2Remake.UI
             foreach (var c in debugControls) c.Refresh();
             Set("debugMissionsTitle", Localization.Extra("missionSelect", "Start at mission").UiCaps());
             if (missionFilter != null) missionFilter.textEdition.placeholder = Localization.Extra("missionSearch", "Search: a step number, a station, a word...");
-            Set("difficultyTitle", T(517));
-            Set("difficultyAdditional", Localization.Extra("difficultyAdditional", "Additional:"));
+            Set("difficultyTitle", Localization.Extra("newGameTitle", "New game").UiCaps());   // remake: the New game page (was 517)
+            Set("difficultyAdditional", Localization.Extra("newGameQuick", "Main choices"));
             Set("easyLabel", T(518));
             Set("easyDesc", Localization.Extra("easyDesc", "Weaker enemies in smaller groups."));
             Set("normalLabel", T(519));
             Set("normalDesc", Localization.Extra("normalDesc", "The classic Galaxy on Fire 2 experience."));
             Set("hardLabel", T(520));
             Set("hardDesc", Localization.Extra("hardDesc", "Tougher enemies in bigger groups; the economy as on Normal."));
-            Set("gameOptionsTitle", Localization.Extra("gameOptionsTitle", "Game options").UiCaps());
-            Set("gameOptionsStartLabel", Localization.Extra("newGameContinue", "Continue").UiCaps());
+            Set("gameOptionsTitle", Localization.Extra("newGameAllRules", "All rules").UiCaps());
+            Set("gameOptionsStartLabel", Localization.Extra("newGameDone", "Done").UiCaps());
             Set("remakeOptionsTitle", Localization.Extra("remakeOptionsTitle", "Remake options").UiCaps());
             Set("remakeOptionsStartLabel", Localization.Extra("gameOptionsStart", "Start game").UiCaps());
             RefreshEconomyToggle();

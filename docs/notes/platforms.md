@@ -65,6 +65,10 @@ Notes moved from `CLAUDE.md` (its index lists every notes file). Code comments c
   (tablets, the iPad mini's 8.3" up, stay desktop); iOS defaults to 60 fps and the Medium preset, its upscaler MetalFX
   Spatial (options.md "Graphics preset"). Not done: a thermal-state response (ProcessInfo.thermalState needs a native plugin), anything Duo-specific by
   model (its identifier isn't known). Not run on the device or a simulator of it.
+- **Android system bars** (#369, Android 12 / MIUI 13 after the 2026-11-20 update: the status bar over the pause button
+  and the Mod Builder's tabs): `GoF2GameActivity` hides the system bars (API 30+ `WindowInsetsController`, transient by
+  swipe; older: immersive sticky flags) in onCreate, onResume, on regaining focus, 0.3 s after the keyboard closes and
+  2 s after the system shows them. Checked only by compiling against stand-ins for GameActivity, not on a device.
 - **Android Vulkan pre-transform** (Player settings > Android > "Apply display rotation during rendering",
   `PlayerSettings.vulkanEnablePreTransform`): on, with `PreTransformGuard` (Space, installed by `Bootstrap`): while it is in
   use (`PreTransformGuard.Active`: Vulkan, `SystemInfo.supportsSwapChainPreTransform`, not
@@ -379,6 +383,8 @@ Notes moved from `CLAUDE.md` (its index lists every notes file). Code comments c
   but redoes all of IL2CPP. A cancelled build seems to lose the shader it was on: Hull started over on 2026-10-31 (2884 of 4232).
   Not stripped, they are live: SSAO, both main-light shadow keywords, soft shadows, UberPost's effects (the photo tools use
   them). `PaniniProjection ... stripped` in a player's log is URP's own (it was never in the build).
+  Hull's `_GOF2_WRECK` (2026-11-30, a multi_compile: set only on runtime copies) doubles its ForwardLit, DepthOnly and
+  DepthNormals variants; never strip it (the wrecks and warp-ins would draw uncut). Not measured.
   **Backend profiles** (`BuildProfilesBuilder`, GoF2 > Build > Backend Build Profiles, 2026-10-31): a build compiles every
   shader once per graphics API, so each platform has a profile per backend beside its multiple-backend one, which keeps its
   name and the project's list: Linux (OpenGLCore, then Vulkan, automatic), Linux Vulkan, Linux OpenGL; Windows (D3D12, D3D11),

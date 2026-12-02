@@ -19,6 +19,11 @@ namespace GoF2Remake.Data
     [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public static class AgentGenerator
     {
+        /// <summary>The race of a station's lounge: a mod station's own (stations.json "race", ModWorld.StationRace), else its
+        /// system's.</summary>
+        static int LoungeRace(Database db, int station, int fallback) =>
+            Modding.ModWorld.StationRace(station) is int r && r >= 0 ? r : Sys(db, SystemOf(db, station))?.raceId ?? fallback;
+
         /// <summary>DAT_00251e70: stations never used as mission targets.</summary>
         static readonly HashSet<int> ExcludedTargets = new HashSet<int>
         {
@@ -161,10 +166,30 @@ namespace GoF2Remake.Data
                 var a = agents.Find(x => x.offer == AgentOffer.Mission && x.HasMission && x.mission.reward < 50000);
                 if (a != null) a.mission.reward = Math.Min(a.mission.reward * 10, 50000);
             }
+            AddCrewOffer(db, station, agents);
             AddCustomShipSellers(db, station, agents);
             AddModBlueprintSellers(db, station, agents);
             AddStoryBlueprintSellers(db, station, agents);
             return agents;
+        }
+
+        /// <summary>Remake (SavedGameRules.Crew): in about one bar of four (from the bar wingmen's step 16), a pilot looking
+        /// for a crew to join, in place of a small talker (or as one more visitor). Not at the Kaamo Club.</summary>
+        static void AddCrewOffer(Database db, int station, List<Agent> agents)
+        {
+            if (!Settings.CrewRule || station == 108 || (!Session.FreePlay && Session.CampaignMission < 16)) return;
+            if (R(100) >= 25) return;
+            int race = Standing.Look(LoungeRace(db, station, 0));
+            if (race < 0 || race > 3 || race == 1) race = 0;   // Vossk never fly for hire (Generator::createAgent's wingmen rule)
+            bool male = race != 0 || R(100) < 60;
+            int level = Crew.OfferLevel(R);
+            var a = new Agent { name = RandomName(race, male), race = race, male = male, station = station, offer = AgentOffer.Crew,
+                                portrait = CreatePortrait(male, race), crewLevel = level, costs = Crew.HirePrice(level) };
+            // remake mods (wingmen.json "crewChance"): now and then in a mod crew's ship
+            var modCrew = Modding.ModWingmen.RollCrew(db, R);
+            if (modCrew != null && modCrew.Pick(race, 1, R) is var picked && picked.Count > 0) a.crewShip = picked[0];
+            int i = agents.FindLastIndex(x => !x.IsStory && x.offer == AgentOffer.SmallTalk);
+            if (i >= 0) agents[i] = a; else if (agents.Count < 6) agents.Add(a);
         }
 
         /// <summary>Remake (players' report): the blueprints only the campaign unlocks (Blueprints.UnlockFromStory: steps 34,
@@ -176,7 +201,7 @@ namespace GoF2Remake.Data
         static void AddStoryBlueprintSellers(Database db, int station, List<Agent> agents)
         {
             if (!Session.FreePlay || station == 108 || station == 101 || Shop.InSupernovaSystem(SystemOf(db, station), station)) return;
-            int systemRace = Sys(db, SystemOf(db, station))?.raceId ?? -1;
+            int systemRace = LoungeRace(db, station, -1);
             foreach (var (product, at) in StoryBlueprints)
             {
                 if (at != station || Blueprints.IsUnlocked(product) || db.Item(product) == null) continue;
@@ -204,7 +229,7 @@ namespace GoF2Remake.Data
         {
             if (!CustomShips.Available) return;   // (always: a mod ship is there whenever its mod is on)
             if (station == 108 || station == 101 || Shop.InSupernovaSystem(SystemOf(db, station), station)) return;
-            int systemRace = Sys(db, SystemOf(db, station))?.raceId ?? -1;
+            int systemRace = LoungeRace(db, station, -1);
             foreach (var c in CustomShips.All)
             {
                 var l = c.lounge;
@@ -234,7 +259,7 @@ namespace GoF2Remake.Data
         static void AddModBlueprintSellers(Database db, int station, List<Agent> agents)
         {
             if (station == 108 || station == 101 || Shop.InSupernovaSystem(SystemOf(db, station), station)) return;
-            int systemRace = Sys(db, SystemOf(db, station))?.raceId ?? -1;
+            int systemRace = LoungeRace(db, station, -1);
             foreach (var d in Modding.ModBlueprints.Offerable(b => b.loungeChance > 0f))
             {
                 if (!Modding.ModBlueprints.LoungeAllowedAt(d, station, systemRace)) continue;
@@ -248,7 +273,7 @@ namespace GoF2Remake.Data
         {
             if (station == 108 || station == 101 || Shop.InSupernovaSystem(SystemOf(db, station), station)) return;
             foreach (var d in Modding.ModBlueprints.Offerable(b => b.seller != null && b.loungeChance > 0f && b.loungeStations.Contains(station)))
-                PlaceModSeller(db, d, station, Sys(db, SystemOf(db, station))?.raceId ?? -1, agents);
+                PlaceModSeller(db, d, station, LoungeRace(db, station, -1), agents);
         }
 
         static void PlaceModSeller(Database db, Modding.ModBlueprints.Def d, int station, int systemRace, List<Agent> agents)
@@ -278,7 +303,7 @@ namespace GoF2Remake.Data
         /// to them restores the mod race's standing to neutral (LoungeChat). The visitor looks like the mod race's look race.</summary>
         static void AddModRaceDiplomats(Database db, int station, List<Agent> agents)
         {
-            var owner = Modding.ModRaces.Get(Sys(db, SystemOf(db, station))?.raceId ?? -1);
+            var owner = Modding.ModRaces.Get(LoungeRace(db, station, -1));
             if (owner == null || R(100) >= 35) return;
             foreach (var f in Modding.ModRaces.All)
             {
@@ -357,7 +382,7 @@ namespace GoF2Remake.Data
         public static Agent CreateAgent(Database db, int station)
         {
             int campaign = Session.CampaignMission;
-            int race = Standing.Look(Sys(db, SystemOf(db, station))?.raceId ?? 0);   // (a mod race's system: its look race's visitors)
+            int race = Standing.Look(LoungeRace(db, station, 0));   // (a mod race's system: its look race's visitors)
             if (R(100) < 20) race = R(8);
             int offer;
             do offer = R(7); while ((race == 1 && offer == AgentOffer.Wingmen) || offer == 3 || offer == 4);   // Vossk never offer wingmen
@@ -449,6 +474,8 @@ namespace GoF2Remake.Data
             int target = GenerateStationIndex(db, agent.station, currentStation);
             if (SystemOf(db, currentStation) == 15) target = Sys(db, 15).stations[0] + R(4);
             int type = PickType(agent.race);
+            // Remake (Data.Recapture): now and then a hijacked capital ship instead, outside the used-types rotation.
+            if (!purchase && Recapture.Offered() && R(100) < Recapture.OfferPercent) type = MissionType.Recapture;
             if (type == MissionType.Challenge) target = agent.station;
             if (purchase) { type = MissionType.Purchase; target = agent.station; }
             else
@@ -494,6 +521,10 @@ namespace GoF2Remake.Data
                     case MissionType.Salvage: m.good = 117; m.amount = (int)(d * 8f) + 2; break;
                     case MissionType.Passenger: m.amount = (int)(d * 18f) + 2; break;
                     case MissionType.Wanted: m.targetName = RandomName(0, true); break;   // name args lost: Terran assumed
+                    case MissionType.Recapture:
+                        m.good = Recapture.Kind(Session.CampaignMission, Session.Rank, R);
+                        diff = Recapture.Difficulty(m.good);
+                        break;
                     case MissionType.OreMining:
                         // One of this station's 3 asteroid ores (Galaxy::getAsteroidProbabilities, nextInt(3)), nextInt(90)+30 t.
                         m.good = World.OrbitLayout.OreProbabilities(db, World.OrbitLayout.Build(db, currentStation))[R(3)].item;
@@ -514,6 +545,7 @@ namespace GoF2Remake.Data
                 case MissionType.Purchase: rew = m.amount * (db.Item(m.good)?.maxPrice ?? 0) * 1.7f; break;
                 case MissionType.Recovery: case MissionType.Salvage: rew += rew; break;
                 case MissionType.Passenger: rew = rew * 0.6f + m.amount * (rew * 0.6f / 5f); break;
+                case MissionType.Recapture: rew = Recapture.Reward(m.good); break;   // no distance factor: the ship's worth
             }
             int level = Math.Min(Session.Rank, 20);
             rew += 10 * level * level * level;

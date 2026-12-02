@@ -22,9 +22,10 @@ namespace GoF2Remake.Data
         public const int Mission = 0, SmallTalk = 1, SellItem = 2, SellBlueprint = 3, SellSystem = 4, Purchase = 5,
                          Wingmen = 6, Diplomat = 7, SellMod = 8, KaamoSpecial = 9, ShipDealer = 10,
                          EventMission = 11,   // remake multiplayer: an event graph's bar mission (EventMissions)
-                         SellShip = 12;       // remake: a custom ship's lounge seller (custom_ships.json "lounge"), sold on
+                         SellShip = 12,       // remake: a custom ship's lounge seller (custom_ships.json "lounge"), sold on
                                               // trade-in. Was 11 before the multiplayer event missions took it: SaveGame
                                               // turns a saved 11 with a ship on offer back into 12.
+                         Crew = 13;           // remake (SavedGameRules.Crew): a pilot who joins the crew (Data.Crew)
     }
 
     /// <summary>Mission types (Mission::getName = text 354 + type).</summary>
@@ -32,9 +33,10 @@ namespace GoF2Remake.Data
     {
         public const int Empty = -1, Courier = 0, Defense = 1, Protection = 2, Recovery = 3, PirateHunting = 4, Salvage = 5,
                          Wanted = 6, JunkRemoval = 7, Purchase = 8, Escort = 9, Intercept = 10, Passenger = 11, Challenge = 12,
-                         Informer = 13, StolenGoods = 14, OreMining = 15;
+                         Informer = 13, StolenGoods = 14, OreMining = 15,
+                         Recapture = 16;   // remake (Data.Recapture): free a hijacked capital ship by shooting its turrets
 
-        public static string Name(int type) => type >= 0 && type <= 15 ? Localization.Get(354 + type) : "";
+        public static string Name(int type) => type == Recapture ? GoF2Remake.Data.Recapture.Name : type >= 0 && type <= 15 ? Localization.Get(354 + type) : "";
     }
 
     [Serializable]
@@ -94,6 +96,8 @@ namespace GoF2Remake.Data
         public bool male = true;
         /// <summary>Agent+0x38: agents.json index of a story agent, -1 = generic.</summary>
         public int storyIndex = -1;
+        /// <summary>Remake: Cornelius Tenner in the rebuilt Valkyrie's lounge (Valkyrie.SeatCorny): he speaks only Void.</summary>
+        public bool corny;
         public int offer;
         /// <summary>Agent+0x4c &gt; 0: talked to before (isKnown).</summary>
         public bool known;
@@ -107,8 +111,11 @@ namespace GoF2Remake.Data
         /// <summary>Offer 10 (agent 26, the Kaamo Club's dealer) and 11 (a custom ship's seller): the ship on offer (-1 = none
         /// left); its price in sellPrice.</summary>
         public int sellShip = -1;
-        /// <summary>Agent+0x58: wingmen / diplomat price.</summary>
+        /// <summary>Agent+0x58: wingmen / diplomat price (remake: a crew pilot's, Crew.HirePrice).</summary>
         public int costs;
+        /// <summary>Remake (AgentOffer.Crew): the pilot's level (Crew.FromAgent builds the rest from the agent) and a mod
+        /// crew's ship they start in (wingmen.json "crewChance"; -1 = a cheap hull of the game's).</summary>
+        public int crewLevel, crewShip = -1;
         /// <summary>Remake mods: a diplomat's mod race (ModRaces; -1: a game race's, 'race'). 'race' is then the mod race's
         /// look, which the visitor's face and name follow.</summary>
         [UnityEngine.Serialization.FormerlySerializedAs("faction")] public int modRace = -1;

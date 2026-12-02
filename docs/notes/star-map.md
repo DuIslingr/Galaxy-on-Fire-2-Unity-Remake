@@ -36,6 +36,9 @@ runtime by `Open()`), the flight side in `SystemJump` (on the player ship).
     MGame::OnInitialize's Station::visit for 109, 110, 132-134, 102-104 and 111 from step 0x5e; #188), gate icon, "you
     are here" pulse, system block with the race logo,
     "Energy cells needed: N / M" (578), Key legend (400).
+  - Conflict zones (remake, single player, the per-game rule; capital-ships-and-pirates.md "Conflict zones"): a system
+    with a fleet battle going on carries the world events' orange ⚔ after its name and the line "Conflict zone: ..."
+    under its security level (selected, and in the system header; `ConflictZones.InfoLine`).
   - Header (#175, remake): as tall as the station's top bar through an invisible copy of its Menu button
     (`StarMap.uss .map-header-spacer`, added by `StarMap`), so the title sits at the station name's height whatever the
     interface font; shown where the station shows Menu (touch, keys and mouse; with a controller neither shows), and
@@ -137,6 +140,11 @@ runtime by `Open()`), the flight side in `SystemJump` (on the player ship).
   `GalaxyMapTests.BoughtCoordinatesRevealTheSystemWhileTheMapIsOverridden`). A save from then had paid and the seller
   out of stock: `SaveGame` reveals every paid coordinates seller's system on load
   (`SaveVersionTests.APaidCoordinatesSellerRevealsItsSystemOnLoad`).
+- **Systems that block the drives** (remake mods, #325; systems.json `noKhador`, `ModWorld.KhadorBlocked(from, to,
+  slipstream)`, bits 1 drive / 2 Slipstream): the map (`StarMapRules`, after the volatile goods) offers the Slipstream
+  where only the drive is blocked, else the gates where they reach, else `KhadorBlockedText`; the quick menu's Khador
+  entry (`Navigation`) and `StartSlipstream` refuse in a blocked system. Not checked: flying into a blocked system
+  through interstellar space once the Slipstream is open elsewhere.
 - **Volatile goods** (`GalaxyMap.HasVolatileGoods`: 209 / 204 in the hold): the Khador menu entry and a map target
   outside the gate routes give 612; a gate neighbour picked on the Khador map goes by the jumpgate. Mission blocks: 525
   at the gate and on the Khador entry.

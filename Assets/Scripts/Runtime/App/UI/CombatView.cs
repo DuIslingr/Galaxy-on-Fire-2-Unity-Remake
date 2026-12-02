@@ -37,10 +37,21 @@ namespace GoF2Remake.UI
         static float EllipseX => 657f * FlightHud.RadarScale;
         static float EllipseY => 491f * FlightHud.RadarScale;
 
+        /// <summary>A marker's image with what was last written to it: Show and Image run 5-7 times a marker a frame (860 ships
+        /// in a fleet battle), so unchanged display / image / size writes are skipped (each looked the style up again, and the
+        /// size read the texture's natively).</summary>
+        class MarkerImage : VisualElement
+        {
+            public bool shown;          // display: NewImage starts it None
+            public Texture2D tex;       // the background Image last wrote (null: write again)
+            public float scale;
+            public Vector2 size;        // its width / height then
+        }
+
         class Marker
         {
-            public VisualElement dot, bar, fill, bracket, emp, empFill;
-            public VisualElement shieldBar, shieldFill, armorFill;   // another player's pools, made on first use (DrawPools)
+            public MarkerImage dot, bar, fill, bracket, emp, empFill;
+            public MarkerImage shieldBar, shieldFill, armorFill;   // another player's pools, made on first use (DrawPools)
             public Label distance;
             public Label pilot;   // another player's name over their marker, made on first use (DrawPilotName)
             public bool used;
@@ -68,7 +79,7 @@ namespace GoF2Remake.UI
         // The lock plate as last built (Update).
         Target plateTarget;
         int platePct = -1, plateRace = int.MinValue, plateHull = -1;
-        string plateName, plateText;
+        string plateName, plateText, plateStatus;
         Texture2D plateIcon;
         readonly MarkerTextures[] factionTextures = new MarkerTextures[4];
         // The far marker options, read once per frame (Update).
@@ -149,11 +160,42 @@ namespace GoF2Remake.UI
             return t;
         }
 
+        VisualElement leadMark;
+        WeaponSystem leadWeapons;
+
+        /// <summary>Remake (Settings.TargetLead): the mark where the first primary's shots meet the locked ship, on screen only;
+        /// beams (instant) and a ship without primaries have none.</summary>
+        void UpdateLead(Target locked, PlayerHealth health, Camera cam, Vector2 origin, Vector2 centre)
+        {
+            bool shown = false;
+            if (Settings.TargetLead && locked != null && locked.Alive && locked.isShip && health != null && cam != null)
+            {
+                if (leadWeapons == null || leadWeapons.gameObject != health.gameObject) leadWeapons = health.GetComponent<WeaponSystem>();
+                Gun gun = null;
+                if (leadWeapons != null) foreach (var g in leadWeapons.Guns) if (!g.isSecondary && !g.isBeam && g.speedUnitsPerMs > 0f) { gun = g; break; }
+                if (gun != null)
+                {
+                    var at = TurretTargeting.Intercept(locked, locked.transform.position, health.transform.position, gun.speedUnitsPerMs, gun.lifetimeMs);
+                    if (Project(cam, at, origin, centre, out var p, out _))
+                    {
+                        Place(leadMark, p.x, p.y);
+                        shown = true;
+                    }
+                }
+            }
+            leadMark.EnableInClassList("lead-mark--shown", shown);
+        }
+
         public CombatView(VisualElement root)
         {
             for (int i = 0; i < 24; i++) lockFrames[i] = Tex($"lock_{i:00}");
             layer = root.Q("combatMarkers");
             lockRing = root.Q("lockRing");
+            leadMark = new VisualElement { pickingMode = PickingMode.Ignore, usageHints = UsageHints.DynamicTransform };   // remake: Settings.TargetLead
+            leadMark.AddToClassList("lead-mark");
+            leadMark.style.left = 0f;   // placed by its translate (Place); its rotate turns about its centre, not the offset
+            leadMark.style.top = 0f;
+            lockRing.parent?.Add(leadMark);
             lockPlate = root.Q("lockPlate");
             lockClass = root.Q("lockClass");
             lockOre = root.Q<Label>("lockOre");
@@ -193,6 +235,25 @@ namespace GoF2Remake.UI
             e.style.height = tex.height;
         }
 
+        /// <summary>A marker's image at 'scale' of its size, written only when it changed (MarkerImage).</summary>
+        static void Image(MarkerImage e, Texture2D tex, float scale = 1f)
+        {
+            if (tex == null || (tex == e.tex && scale == e.scale)) return;
+            e.tex = tex;
+            e.scale = scale;
+            e.size = new Vector2(tex.width * scale, tex.height * scale);
+            e.style.backgroundImage = new StyleBackground(tex);
+            e.style.width = e.size.x;
+            e.style.height = e.size.y;
+        }
+
+        static void Show(MarkerImage e, bool on)
+        {
+            if (e.shown == on) return;
+            e.shown = on;
+            e.style.display = on ? DisplayStyle.Flex : DisplayStyle.None;
+        }
+
         /// <summary>The markers move every frame: by their translate, which only changes their transform, not their left / top,
         /// which ran the panel's layout every frame (absolute elements are laid out too).</summary>
         static void Place(VisualElement e, float x, float y) => e.style.translate = new Translate(x, y);
@@ -214,9 +275,9 @@ namespace GoF2Remake.UI
             e.style.top = y;
         }
 
-        VisualElement NewImage()
+        MarkerImage NewImage()
         {
-            var e = new VisualElement { pickingMode = PickingMode.Ignore, usageHints = UsageHints.DynamicTransform };
+            var e = new MarkerImage { pickingMode = PickingMode.Ignore, usageHints = UsageHints.DynamicTransform };
             e.AddToClassList("nav-abs");
             e.style.display = DisplayStyle.None;
             layer.Add(e);
@@ -308,6 +369,7 @@ namespace GoF2Remake.UI
                     Image(lockRing, lockFrames[Mathf.Clamp(radar.LockFrame, 0, 23)]);
                 }
                 var locked = radar.Locked;
+                UpdateLead(drawLock ? locked : null, health, cam, origin, centre);
                 if (drawLock && plateFree && locked != null)
                 {
                     lockPlate.EnableInClassList("lock-plate--shown", true);
@@ -319,12 +381,16 @@ namespace GoF2Remake.UI
                     int pct = Mathf.RoundToInt(locked.HullFraction * 100f);
                     // Remake mods (a scanner's "scanShip"): its hull after the name, "Pirate · Phantom 85%".
                     int hull = radar.ShipScan ? locked.shipType : -1;
-                    if (locked != plateTarget || pct != platePct || locked.displayName != plateName || locked.race != plateRace || hull != plateHull || lockOre.text != plateText)
+                    string status = locked.PlateStatus?.Invoke();   // remake (Data.Crew): what a crew pilot is doing
+                    if (locked != plateTarget || pct != platePct || locked.displayName != plateName || locked.race != plateRace || hull != plateHull || lockOre.text != plateText
+                        || status != plateStatus)
                     {
+                        plateStatus = status;
                         plateTarget = locked; platePct = pct; plateName = locked.displayName; plateRace = locked.race; plateHull = hull;
                         string who = string.IsNullOrEmpty(locked.displayName) ? RaceName(locked.race) : locked.displayName;
                         if (hull >= 0) who = $"{who} · {GameNames.Ship(hull)}";
                         lockOre.text = locked.plateNameOnly && !string.IsNullOrEmpty(locked.displayName) ? who : $"{who} {pct}%";
+                        if (!string.IsNullOrEmpty(status)) lockOre.text += $" · {status}";
                         plateText = lockOre.text;
                         plateIcon = locked.plateNoIcon ? null
                             : Modding.ModRaces.Is(locked.race) ? Modding.ModRaces.Icon(locked.race) ?? RaceTex(Standing.Look(locked.race))   // remake mods: a faction's emblem
@@ -471,10 +537,8 @@ namespace GoF2Remake.UI
                 };
                 if (tex != null)
                 {
-                    float w = tex.width * look.scale, h = tex.height * look.scale;
-                    m.dot.style.backgroundImage = new StyleBackground(tex);
-                    m.dot.style.width = w;
-                    m.dot.style.height = h;
+                    Image(m.dot, tex, look.scale);
+                    float w = m.dot.size.x, h = m.dot.size.y;
                     Place(m.dot, p.x - w / 2f, p.y - look.rise - h / 2f);
                     m.top = p.y - look.rise - h / 2f;
                 }
@@ -538,7 +602,7 @@ namespace GoF2Remake.UI
         /// <summary>Radar::draw (ship_combat.md 7.2): a near ship's EMP bar 8 px under its hull bar while EMP &lt; max.</summary>
         void DrawEmp(Marker m, float emp)
         {
-            bool on = m.bar.style.display.value == DisplayStyle.Flex && emp < 1f;
+            bool on = m.bar.shown && emp < 1f;
             Show(m.emp, on);
             Show(m.empFill, on);
             if (!on) return;
@@ -556,7 +620,7 @@ namespace GoF2Remake.UI
         /// there; with neither the marker stays as DrawShip drew it.</summary>
         void DrawPools(Marker m, float shield, float armor, bool locked)
         {
-            bool bar = m.bar.style.display.value == DisplayStyle.Flex;
+            bool bar = m.bar.shown;
             if (!bar || shield < 0f && armor < 0f) { HidePools(m); return; }
             if (m.shieldBar == null)
             {
@@ -571,6 +635,7 @@ namespace GoF2Remake.UI
             // The hull fill (DrawShip's, at the faction colour) in the status bar's red, so the yellow armor reads over it.
             m.fill.style.backgroundImage = new StyleBackground(Tex("status_hull_fill"));
             m.fill.style.height = 6f;
+            m.fill.tex = null;   // written past Image: DrawShip's faction fill goes back on next frame
             bool hasShield = shield >= 0f;
             Show(m.shieldBar, hasShield);
             Show(m.shieldFill, hasShield);
@@ -612,7 +677,7 @@ namespace GoF2Remake.UI
             Show(m.dot, onScreen || !Vr.VrMode.Enabled);   // VR: no off-screen boxes on the ellipse
             var tex = !onScreen ? Tex(voidCrate ? "crate_off_void" : "crate_off") : near ? Tex("bracket") : Tex("crate_dot");
             Image(m.dot, tex);
-            if (tex != null) Place(m.dot, p.x - tex.width / 2f, p.y - tex.height / 2f);
+            if (tex != null) Place(m.dot, p.x - m.dot.size.x / 2f, p.y - m.dot.size.y / 2f);
         }
 
         /// <summary>A gas cloud (Radar::draw): on screen the white diamond 0x4f1 with the distance under it while locked; off
@@ -627,7 +692,7 @@ namespace GoF2Remake.UI
             if (!dot) return;
             var tex = onScreen ? Tex("crate_dot") : Tex("cloud_off");
             Image(m.dot, tex);
-            if (tex != null) Place(m.dot, p.x - tex.width / 2f, p.y - tex.height / 2f);
+            if (tex != null) Place(m.dot, p.x - m.dot.size.x / 2f, p.y - m.dot.size.y / 2f);
             if (onScreen && locked)
             {
                 m.distance.text = Navigation.FormatDistance((world - camPos).magnitude / M);

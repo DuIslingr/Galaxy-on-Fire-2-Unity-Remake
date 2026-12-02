@@ -49,6 +49,7 @@ namespace GoF2Remake.UI
         {
             if (!HangarOpen) return;
             if (!hangarWindow.ReadyToClose()) return;   // an uncommitted blueprint shipment asks first
+            var crewPilot = hangarWindow.EquippingMember ?? hangarWindow.CrewHoldMember;   // remake (Data.Crew): back to the Crew screen
             hangarWindow.Close();
             level?.SetHangarWindowOpen(false);
             // ModStation::OnTouchEnd: the booze gained during this visit counts for Personal Need (Status+0xa8).
@@ -56,7 +57,48 @@ namespace GoF2Remake.UI
             if (gained > 0) Session.BoozeBought += gained;
             root.RemoveFromClassList("hangar-open");
             OnViewChanged();
+            if (crewPilot != null && crewScreen != null && Session.CrewMembers.Contains(crewPilot)) { crewScreen.Open(crewPilot); BuildHints(InputMode.Current); return; }
             Select(hangarButton);
+        }
+
+        /// <summary>Remake (Data.Crew): the Crew screen over the hangar view (CrewScreen).</summary>
+        void OpenCrew()
+        {
+            if (level == null || crewScreen == null || crewScreen.IsOpen || !Crew.Enabled) return;
+            if (RefuseObserver()) return;
+            CloseHangar();
+            facilityScreen?.Close();
+            lounge?.CloseChat(false);
+            if (missions != null && missions.IsOpen) missions.Close();
+            if (status != null && status.IsOpen) status.Close();
+            if (level.View != StationView.Hangar) level.SetView(StationView.Hangar);
+            if (root.focusController?.focusedElement is VisualElement f) f.Blur();
+            crewScreen.Open();
+            BuildHints(InputMode.Current);
+        }
+
+        public void OnCrewClosed()
+        {
+            Select(crewButton);
+            BuildHints(InputMode.Current);
+        }
+
+        /// <summary>Remake (Data.Crew): the Crew screen's HOLD: the hangar's Store as their hold (moving goods both ways).</summary>
+        public void OpenCrewHold(CrewMember m)
+        {
+            if (m == null) return;
+            if (level.View != StationView.Hangar) level.SetView(StationView.Hangar);
+            OpenHangar();
+            hangarWindow.BeginCrewHold(m);
+        }
+
+        /// <summary>Remake (Data.Crew): the Crew screen's EQUIP SHIP: the hangar on the Ship tab with their ship in place.</summary>
+        public void EquipCrewShip(CrewMember m)
+        {
+            if (m == null || Crew.EditingMember != m) return;
+            if (level.View != StationView.Hangar) level.SetView(StationView.Hangar);
+            OpenHangar();
+            hangarWindow.BeginCrewEquip();
         }
 
         /// <summary>The Missions window (129) over the current view.</summary>
@@ -64,6 +106,7 @@ namespace GoF2Remake.UI
         {
             if (level == null || missions == null || missions.IsOpen || !Story.MapUnlocked) return;
             CloseHangar();
+            facilityScreen?.Close();
             lounge?.CloseChat(false);
             if (root.focusController?.focusedElement is VisualElement f) f.Blur();
             missions.Open();
@@ -76,6 +119,8 @@ namespace GoF2Remake.UI
         {
             if (level == null || status == null || status.IsOpen) return;
             CloseHangar();
+            crewScreen?.Close();
+            facilityScreen?.Close();
             lounge?.CloseChat(false);
             if (missions != null && missions.IsOpen) missions.Close();
             if (root.focusController?.focusedElement is VisualElement f) f.Blur();
@@ -223,6 +268,8 @@ namespace GoF2Remake.UI
         {
             if (ArrivalPending) return;
             if (RefuseObserver()) return;
+            if (Crew.Editing != null || Crew.CargoPartner != null) CloseHangar();   // remake (Data.Crew): never launch in a crew pilot's ship / hold
+            if (Crew.Editing != null || Crew.CargoPartner != null) return;          // (the hangar asked first: an uncommitted shipment)
             if (new Hangar(level.Database, level.Stock).Overloaded) { ShowDialog(Localization.Get(204), null, true); return; }
             if (RefuseLaunchForStory()) return;
             level.Launch();
@@ -331,6 +378,8 @@ namespace GoF2Remake.UI
             }
             else if (missions != null && missions.IsOpen) { Play(buttonRelease); missions.Close(); }
             else if (status != null && status.IsOpen) { Play(buttonRelease); status.Close(); }
+            else if (crewScreen != null && crewScreen.IsOpen) { Play(buttonRelease); crewScreen.Close(); }
+            else if (facilityScreen != null && facilityScreen.IsOpen) { Play(buttonRelease); facilityScreen.Close(); }
             else if (lounge != null && lounge.ChatOpen) { Play(buttonRelease); lounge.CloseChat(); }
             else if (HangarOpen) { Play(buttonRelease); if (!hangarWindow.Back()) CloseHangar(); }
             else if (SystemMenuOpen && sysPage == SysPage.Options && optionsView != null && optionsView.CloseResetPrompt()) Play(buttonRelease);   // the defaults prompt first
@@ -373,6 +422,10 @@ namespace GoF2Remake.UI
             mapButton.text = T(177).UiCaps();
             missionsButton.text = T(129).UiCaps();
             statusButton.text = T(169).UiCaps();
+            if (crewButton != null) crewButton.text = Localization.Extra("crewTab", "Crew").UiCaps();
+            if (facilityButton != null) facilityButton.text = Facilities.ButtonText.OgCase();
+            crewScreen?.RefreshTexts();
+            facilityScreen?.RefreshTexts();
             inspectButton.text = Localization.Extra("stationInspect", "INSPECT SHIP").OgCase();
             customizeButton.text = Localization.Extra("stationCustomize", "CUSTOMIZE SHIP").OgCase();
             // Remake: its key on the button, L with keys and mouse, X with a controller (the root's input-* class picks one).
@@ -413,7 +466,7 @@ namespace GoF2Remake.UI
         void OriginalStationTexts()
         {
             int n = 0;
-            foreach (var b in new[] { hangarButton, loungeButton, mapButton, missionsButton, statusButton, inspectButton, customizeButton })
+            foreach (var b in new[] { hangarButton, loungeButton, mapButton, missionsButton, statusButton, inspectButton, customizeButton, facilityButton })
                 if (b != null) b.text = $"<color=#7E8A96>{++n}.</color> {SentenceCase(b.text)}";
             root.Q<Button>("menuButton").text = Localization.Extra("stationGameOptions", "Game Options");
             // The launch button's label (a Label child next to its key glyphs, InputGlyph.WithGlyphs).
@@ -480,6 +533,12 @@ namespace GoF2Remake.UI
             loungeButton.SetEnabled(Story.LoungeUnlocked(station));
             // Remake mods: a station without a Space Lounge ("bar": "none") has no button for it
             loungeButton.style.display = Modding.ModWorld.NoBar(station) ? DisplayStyle.None : DisplayStyle.Flex;
+            // remake (Data.Crew): with the rule on, once the bars are open (or a crew is kept)
+            // (hidden, not greyed, until then: the original has no such rows to keep in place)
+            bool crewOpen = Story.LoungeUnlocked(station) || Session.CrewMembers.Count > 0 || Session.Wingmen.Count > 0;
+            crewButton.style.display = Crew.Enabled && crewOpen ? DisplayStyle.Flex : DisplayStyle.None;
+            // remake (Data.Facilities): at a station that can have one, once the map is open (past the tutorial)
+            facilityButton.style.display = Story.MapUnlocked && level != null && Facilities.Offered(level.Database, station) ? DisplayStyle.Flex : DisplayStyle.None;
             if (hints != null) BuildHints(InputMode.Current);   // the key hints follow the enabled buttons
         }
         bool HangarOpen => hangarWindow != null && hangarWindow.IsOpen;

@@ -62,18 +62,36 @@ namespace GoF2Remake.UI
                 {
                     string key = p.Name;
                     var arow = Row(itemPage);
-                    Int(arow, string.Format(T("mbAttrN", "Attribute {0}"), key), JInt(p.Value) ?? 0, int.MinValue / 2, int.MaxValue / 2, v => { ((JObject)it.Get("attributes"))[key] = v; ItemEdited(); });
+                    string named = int.TryParse(key, out int kn) && GameTables.AttributeNames.TryGetValue(kn, out string an) ? $"{key} · {an}" : key;
+                    Int(arow, string.Format(T("mbAttrN", "Attribute {0}"), named), JInt(p.Value) ?? 0, int.MinValue / 2, int.MaxValue / 2, v => { ((JObject)it.Get("attributes"))[key] = v; ItemEdited(); });
                     Act(arow, "×", () => { var o = (JObject)it.Get("attributes"); o.Remove(key); it.Set("attributes", o.HasValues ? o : null); ItemEdited(); BuildItemPage(); }, "mbv-step");
                 }
-            Act(itemPage, T("mbAddAttribute", "+ Attribute"), () => AskText(T("mbAddAttribute", "+ Attribute"), T("mbAttrNumber", "The attribute's number (reference.md lists them)"), "", text =>
+            void AddAttr(int n)
             {
-                if (!int.TryParse(text.Trim(), out int n) || n < 0) { Status(T("mbAttrBad", "An attribute is a number."), true); return; }
                 var o = it.Get("attributes") as JObject ?? new JObject();
                 o[n.ToString(CultureInfo.InvariantCulture)] = original != null ? original.Attr(n) : 0;
                 it.Set("attributes", o);
                 ItemEdited();
                 BuildItemPage();
-            }, 6), "mbv-add");
+            }
+            // Discord 2026-11-13 (Spectre): every attribute listed by name, so none has to be looked up and typed.
+            Act(itemPage, T("mbAddAttribute", "+ Attribute"), () =>
+            {
+                var choices = new List<(string, Texture2D, Action)>();
+                foreach (var a in GameTables.AttributeNames.OrderBy(a => a.Key))
+                {
+                    if (attrs != null && attrs.ContainsKey(a.Key.ToString(CultureInfo.InvariantCulture))) continue;
+                    int n = a.Key;
+                    string now = original != null ? $"\n{original.Attr(n)}" : "";
+                    choices.Add(($"{n} · {a.Value}{now}", null, () => AddAttr(n)));
+                }
+                choices.Add((T("mbAttrOther", "Another number…"), null, () => AskText(T("mbAddAttribute", "+ Attribute"), T("mbAttrNumber", "The attribute's number (reference.md lists them)"), "", text =>
+                {
+                    if (!int.TryParse(text.Trim(), out int n) || n < 0) { Status(T("mbAttrBad", "An attribute is a number."), true); return; }
+                    AddAttr(n);
+                }, 6)));
+                ShowPicker(T("mbAddAttribute", "+ Attribute").TrimStart('+', ' '), choices, true);
+            }, "mbv-add");
             Note(itemPage, T("mbAttributesNote", "For numbers the stats above don't name (reference.md lists every attribute)."));
         }
 
@@ -108,6 +126,24 @@ namespace GoF2Remake.UI
             if (rules != null) FlightRulesFields(Add(ship, new VisualElement(), "mbv-page-box"), rules, BuildShipPage);
         }
 
+        /// <summary>Remake (a players' request): ships.json "integrated" (mods.md "Built-in equipment"): the Khador Drive, a cloak
+        /// and any equipment, taking no slot. A value equal to the default (none, an override's original) is left out.</summary>
+        void BuildShipBuiltIn(ProjectShip s)
+        {
+            Heading(ship, T("mbBuiltIn", "Built into the ship"));
+            Note(ship, T("mbBuiltInNote", "Built-in equipment takes no slot and can't be removed or sold."));
+            int index = s.IsOverride ? s.OverrideIndex : -1;
+            void Flag(string key, string label, bool original)
+            {
+                var token = s.Integrated(key);
+                bool on = token == null ? original : token.Type != JTokenType.Boolean || (bool)token;   // a cloak item counts as on
+                FlagButton(Row(ship), label, on, v => s.SetIntegrated(key, v == original ? null : new JValue(v)), () => BuildShipPage());
+            }
+            Flag("khadorDrive", T("mbBuiltInDrive", "Khador Drive"), Array.IndexOf(Database.DefaultIntegratedDrives, index) >= 0);
+            Flag("cloak", T("mbBuiltInCloak", "Cloak"), index >= 0 && Database.DefaultIntegratedCloaks.ContainsKey(index));
+            StackList(ship, T("mbBuiltInItems", "Built-in items"), s.BuiltInItems, l => { s.BuiltInItems = l; MarkDirty(); BuildShipPage(); }, true);
+        }
+
         void BuildShipMore(ProjectShip s)
         {
             Heading(ship, T("mbShipSelling", "Where it sells"));
@@ -115,6 +151,12 @@ namespace GoF2Remake.UI
             Int(ship, T("mbPriceDefault", "Price in the Default Economy (0 = the same)"), JInt(s.Get("priceDefault")) ?? 0, 0, 999999999,
                 v => { s.Set("priceDefault", v > 0 ? (JToken)v : null); MarkDirty(); });
 
+            // Umnar Zoboon, the Kaamo Club's dealer (KaamoClub.DealerCandidates).
+            FlagButton(Row(ship), T("mbKaamoDealer", "Umnar Zoboon at the Kaamo Club offers it"), s.Get("kaamoDealer")?.Type == JTokenType.Boolean && (bool)s.Get("kaamoDealer"), v =>
+            {
+                s.Set("kaamoDealer", v ? (JToken)true : null);
+                MarkDirty();
+            }, () => BuildShipPage());
             // The ordinary dealers.
             var dealer = s.Get("dealer") as JObject;
             FlagButton(Row(ship), T("mbDealerSells", "Ship dealers stock it"), dealer != null, v =>
@@ -194,6 +236,8 @@ namespace GoF2Remake.UI
             }
             Note(ship, T("mbMoreJsonNote", "Per-mesh materials and glows: Edit as JSON (top)."));
 
+            ShieldLookFields(ship, () => s.Get("shieldLook") as JObject, o => s.Set("shieldLook", o), s.LocalId ?? "ship", MarkDirty, () => BuildShipPage(),
+                             T("mbShieldLookNote", "A bubble round the ship while it has shield; every hit flares it as a whole. A shield item's own look takes its place."));
             BuildShipView(s);
         }
 

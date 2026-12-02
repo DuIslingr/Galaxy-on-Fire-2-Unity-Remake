@@ -24,6 +24,9 @@ namespace GoF2Remake.Flight
     {
         public readonly Gun gun;
         public readonly WeaponFx fx;
+        /// <summary>The scatter gun whose burst a scatter turret shows (the Nirai .50AS), loaded on its first blast.</summary>
+        const int ScatterLookItem = 176;
+        WeaponFx scatterFx;
         readonly Transform[] projectiles;
         readonly Transform ship;
         float beamMs, beamLength;
@@ -51,7 +54,13 @@ namespace GoF2Remake.Flight
         RocketTrail[] trails;
         ParticleSystem[] flames;   // bombs: record 12, fireworks 47 (RocketTrail.MissileTrail)
         Color? tint;   // the weapon colour (WeaponTint), null = the weapon's own look
+        // Remake (#386, Options > Graphics "Muzzle flash lights"): a point light in each muzzle flash (the player's guns,
+        // EnableMuzzleLights), lit while the flash shows and fading with it.
+        readonly List<Light> muzzleLights = new List<Light>();
+        public const float MuzzleLightRange = 14f, MuzzleLightIntensity = 3f;
         readonly Dictionary<Renderer, Material[]> ownMaterials = new Dictionary<Renderer, Material[]>();
+        /// <summary>The frame of the last UpdateVisuals: CameraFacing takes over facing this rig's objects once it is past.</summary>
+        internal int visualsFrame = -10;
 
         /// <param name="fxRoot">Parent of the projectiles and impacts (world space).</param>
         /// <param name="muzzleParent">The ship (null = no muzzle flash).</param>
@@ -77,7 +86,7 @@ namespace GoF2Remake.Flight
                     go.name = $"{fx.projectile.name} {i}";
                     StripForFx(go);
                     EnableFades(go);
-                    if (billboard) go.AddComponent<CameraFacing>();
+                    if (billboard) CameraFacing.ForRig(go, this);
                     go.SetActive(false);
                     projectiles[i] = go.transform;
                 }
@@ -111,7 +120,7 @@ namespace GoF2Remake.Flight
                 beamParts = Parts(projectiles[0].gameObject);
                 if (gun.beamRadius > 0f) beamWidth = BeamWidthScale(projectiles[0].gameObject, gun.beamRadius * Gun.MetersPerUnit);
             }
-            if (fx != null && fx.impact != null && impactPool > 0 && gun.kind != Gun.Kind.ScatterGun)
+            if (fx != null && fx.impact != null && impactPool > 0 && !gun.scatter)
             {
                 impacts = new GameObject[impactPool];
                 impactMs = new float[impactPool];
@@ -120,7 +129,7 @@ namespace GoF2Remake.Flight
                     impacts[i] = Object.Instantiate(fx.impact, fxRoot);
                     StripForFx(impacts[i]);
                     EnableFades(impacts[i]);
-                    impacts[i].AddComponent<CameraFacing>();   // "_lookat" meshes
+                    CameraFacing.ForRig(impacts[i], this);   // "_lookat" meshes
                     impacts[i].SetActive(false);
                 }
                 impactParts = new (PartAnimation[], Modding.ModFxPart[])[impactPool];
@@ -260,6 +269,8 @@ namespace GoF2Remake.Flight
             if (muzzle == null || parent == null || localPositions == null || localPositions.Length == 0) return;
             foreach (var e in extraMuzzles) if (e.go != null) Object.Destroy(e.go);
             extraMuzzles.Clear();
+            bool lit = muzzleLights.Count > 0;
+            muzzleLights.Clear();
             muzzle.transform.SetParent(parent, false);
             muzzle.transform.SetLocalPositionAndRotation(localPositions[0], Quaternion.identity);
             for (int i = 1; i < localPositions.Length; i++)
@@ -270,6 +281,33 @@ namespace GoF2Remake.Flight
                 go.SetActive(muzzle.activeSelf);
                 extraMuzzles.Add((go, Parts(go)));
             }
+            if (lit) EnableMuzzleLights();   // (the copies carry the first one's light)
+        }
+
+        /// <summary>Remake (#386): a light in the muzzle flash (and its copies), in the weapon colour or a warm white; it
+        /// shows only while Settings.MuzzleLights is on.</summary>
+        public void EnableMuzzleLights()
+        {
+            if (muzzle == null || muzzleLights.Count > 0) return;
+            AddLight(muzzle);
+            foreach (var e in extraMuzzles) if (e.go != null) AddLight(e.go);
+        }
+
+        void AddLight(GameObject flash)
+        {
+            var l = flash.GetComponentInChildren<Light>(true);
+            if (l == null)
+            {
+                var go = new GameObject("Muzzle light");
+                go.transform.SetParent(flash.transform, false);
+                l = go.AddComponent<Light>();
+                l.type = LightType.Point;
+                l.range = MuzzleLightRange;
+                l.shadows = LightShadows.None;
+                l.renderMode = LightRenderMode.ForcePixel;
+            }
+            l.enabled = false;
+            muzzleLights.Add(l);
         }
 
         /// <summary>A shot left the gun: the muzzle flash.</summary>
@@ -298,6 +336,14 @@ namespace GoF2Remake.Flight
                 PartAnimation.PlayOnce(parts.anims, parts.mods);
             }
             muzzleMs = muzzleLength;
+            bool lights = GoF2Remake.Data.Settings.MuzzleLights;
+            foreach (var l in muzzleLights)
+            {
+                if (l == null) continue;
+                l.enabled = lights;
+                l.color = tint ?? new Color(1f, 0.78f, 0.5f);
+                l.intensity = MuzzleLightIntensity;
+            }
         }
 
         /// <summary>A bullet hit something at 'point'.</summary>
@@ -312,7 +358,7 @@ namespace GoF2Remake.Flight
 
         /// <summary>Remake mods: the mod's own "impact" part stands in for a missile's burst and a bomb's explosion (not a
         /// scatter shell's: it has no impact pool).</summary>
-        bool OwnImpact => fx != null && fx.modImpact && gun.kind != Gun.Kind.ScatterGun;
+        bool OwnImpact => fx != null && fx.modImpact && !gun.scatter;
 
         /// <summary>A bomb, mine, scatter shell or shock blast went off at 'point': the weapon's explosion with its sound, or
         /// a mod's own impact part in its place (the sound stays).</summary>
@@ -326,6 +372,13 @@ namespace GoF2Remake.Flight
                 return;
             }
             int type = fx != null ? fx.explosionType : 0;
+            if (type < 0 && gun.scatter)
+            {
+                // A scatter turret (Gun.ScatterShotsAttr): the Nirai .50AS's burst and its sound unless the fx gives one.
+                scatterFx ??= WeaponFx.Load(ScatterLookItem);
+                type = scatterFx != null ? scatterFx.explosionType : 8;
+                sound ??= scatterFx != null ? scatterFx.ExplosionSound : null;
+            }
             if (type >= 0) Explosion.Spawn(type, point, forward, 1f, sound, false);
         }
 
@@ -350,6 +403,7 @@ namespace GoF2Remake.Flight
 
         public void UpdateVisuals(float dtMs, Camera cam, Vector3 fallbackForward)
         {
+            visualsFrame = Time.frameCount;
             if (gun.isBeam)
             {
                 UpdateBeam(dtMs);
@@ -389,6 +443,7 @@ namespace GoF2Remake.Flight
                     : Quaternion.LookRotation(b.velocity.sqrMagnitude > 1e-9f ? b.velocity : fallbackForward, b.up);
                 if (spin != null) rot = Quaternion.Euler(spin[i] * (b.age * 0.001f * Mathf.Rad2Deg));
                 t.SetPositionAndRotation(b.position, rot);
+                if (FxLights.On) FxLights.Add(b.position, tint ?? new Color(1f, 0.78f, 0.5f), gun.Guided ? 18f : 10f, gun.Guided ? 2f : 1.5f);   // (missiles a bigger glow)
                 float scale = gun.VisualScale(i) * (spin != null ? 0.7f : 1f);
                 if (scale != shownScale[i]) { t.localScale = Vector3.one * scale; shownScale[i] = scale; }
                 trails?[i].Tick(dtMs, true, b.position, cam);
@@ -431,6 +486,8 @@ namespace GoF2Remake.Flight
             if (muzzle != null && muzzleMs > 0f)
             {
                 muzzleMs -= dtMs;
+                float fade = Mathf.Clamp01(muzzleMs / Mathf.Max(1f, muzzleLength));
+                foreach (var l in muzzleLights) if (l != null && l.enabled) { l.intensity = MuzzleLightIntensity * fade; if (fade <= 0f) l.enabled = false; }
                 if (muzzleMs <= 0f)
                 {
                     muzzle.SetActive(false);

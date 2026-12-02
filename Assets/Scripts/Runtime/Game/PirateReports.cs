@@ -1,6 +1,6 @@
 // PirateReports.cs
 // Remake (players' suggestion "Better Pirates", 2026-10; part of the option "Pirate outposts and bosses",
-// Settings.PirateEvents): the Missions window's "Pirate activity" board. Instead of only rolling a pirate event at random
+// Settings.RandomEvents): the Missions window's "Pirate activity" board. Instead of only rolling a pirate event at random
 // on entering an orbit (TrafficPlan.AddPirateEvent), the authorities report sightings: a pirate outpost or a named pirate
 // boss somewhere in a system (the board names the system, never the station: the player still has to search it), with a
 // bounty set when it is reported (the event's own, a quarter more: it is a contract), a threat tier (1 Minor .. 5
@@ -53,7 +53,7 @@ namespace GoF2Remake.Data
         const float ContractFactor = 1.25f;
 
         /// <summary>The board runs: the option on (in a session the session's rule).</summary>
-        public static bool Enabled => Settings.PirateEvents;
+        public static bool Enabled => Settings.RandomEvents;
 
         static bool InSession => NetSession.Active;
 
@@ -145,7 +145,8 @@ namespace GoF2Remake.Data
         static PirateSighting Make(int id, int station, SystemData system, float now, int playerRank)
         {
             bool boss = Random.value < 0.5f;
-            int rank = Mathf.Clamp(playerRank, 0, 20);
+            // Remake option (Settings.SystemScaling): the system's level sets the threat and the bounty, not the player's.
+            int rank = Settings.SystemScaling ? GalaxyMap.SystemLevel(GalaxyMap.SecurityOf(system)) : Mathf.Clamp(playerRank, 0, 20);
             int tier = RollTier(system.securityLevel, rank);
             return new PirateSighting
             {

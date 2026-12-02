@@ -45,6 +45,8 @@ namespace GoF2Remake.Data
         public string RefusalText { get; private set; } = "";
         /// <summary>The single white "Okay." (not the green / red pair).</summary>
         public bool SingleOkay => Choices.Count == 1;
+        /// <summary>Text is in the alien font (Corny, Valkyrie.SeatCorny).</summary>
+        public bool Alien => Agent.corny;
 
         /// <summary>A story seller's blueprint -> the produced item (agents.json sellBlueprint is the product's item index).</summary>
         public static Func<int, int> BlueprintProduct = bp => bp;
@@ -89,6 +91,16 @@ namespace GoF2Remake.Data
             var a = Agent;
             bool first = !a.known;
             Choices.Clear();
+            if (a.corny)
+            {
+                // Remake (Valkyrie.SeatCorny): a new line of Void at every chat, drawn in the alien font (Alien).
+                if (first) Session.AgentsTalkedTo++;
+                a.known = true;
+                Text = Valkyrie.VoidLine(AgentGenerator.Rng);
+                closing = offerSpent = true;
+                SetChoices();
+                return;
+            }
             if (a.offer == AgentOffer.EventMission)
             {
                 var o = EventMissions.OfferOf(a);
@@ -96,7 +108,21 @@ namespace GoF2Remake.Data
                 EventMissions.MarkTalked(a);   // the visitor is made anew at the next docking
                 closing = a.accepted || o == null;
                 offerSpent = closing;
-                Text = closing ? T(858) : T(750 + Random.Range(0, 6)) + " " + EventMissions.ChatText(o) + "\n" + T(841 + Random.Range(0, 3));
+                // Remake (Data.Contacts): a contact greets in their own voice and lists their jobs to pick from.
+                var info = Contacts.InfoOf(EventMissions.ContactOf(o));
+                if (EventMissions.JobsOf(a) is List<EventMissions.Offer> none && none.Count == 0)
+                {
+                    // On a breather after their last job: ordinary bar jobs shorten it.
+                    closing = true;
+                    offerSpent = true;
+                    Text = (info != null && info.noJobs.Length > 0 ? info.noJobs : T(858)) + "\n\n"
+                         + string.Format(Localization.Extra("contactBreather", "(Nothing new for {0}. Every ordinary job from the bar shortens the wait by {1} min and raises your reputation with your contacts.)"),
+                                         Career.Duration(Contacts.BusyFor(EventMissions.ContactOf(o))), (int)Contacts.ShortenMinutes);
+                }
+                else if (EventMissions.JobsOf(a) != null)
+                    Text = closing ? (info != null && info.busy.Length > 0 ? info.busy : T(858)) : EventMissions.ContactText(a) + "\n" + T(841 + Random.Range(0, 3));
+                else
+                    Text = closing ? T(858) : T(750 + Random.Range(0, 6)) + " " + EventMissions.ChatText(o) + "\n" + T(841 + Random.Range(0, 3));
                 SetChoices();
                 return;
             }
@@ -119,7 +145,7 @@ namespace GoF2Remake.Data
                 // Remake (a player's suggestion): a Challenge's rival says how the contest went (Freelance.RivalLine).
                 Text = Freelance.RivalLine(a.challengeResult) ?? SellerOf(a)?.known
                        ?? T(a.offer == AgentOffer.Purchase ? 857
-                            : a.offer == AgentOffer.Wingmen || a.HasMission && a.mission.type == MissionType.Challenge ? 859 : 858);
+                            : a.offer == AgentOffer.Wingmen || a.offer == AgentOffer.Crew || a.HasMission && a.mission.type == MissionType.Challenge ? 859 : 858);
                 closing = true;
                 offerSpent = true;
                 SetChoices();
@@ -201,8 +227,10 @@ namespace GoF2Remake.Data
             Choices.Add(Choice.NoThanks);
             var a = Agent;
             bool seller = a.offer == AgentOffer.SellItem || a.offer == AgentOffer.SellBlueprint
-                          || a.offer == AgentOffer.KaamoSpecial || a.offer == AgentOffer.ShipDealer || a.offer == AgentOffer.SellShip;
+                          || a.offer == AgentOffer.KaamoSpecial || a.offer == AgentOffer.ShipDealer || a.offer == AgentOffer.SellShip
+                          || a.offer == AgentOffer.Crew;   // remake: "Let me see it" shows the crew pilot's ship
             if (seller) Choices.Add(Choice.Map);
+            else if (a.offer == AgentOffer.EventMission && EventMissions.JobsOf(a) is List<EventMissions.Offer> jobs && jobs.Count > 1) Choices.Add(Choice.Map);   // Next job
             else if (a.offer == AgentOffer.Mission && a.HasMission && a.mission.type != MissionType.Challenge)
             {
                 Choices.Add(Choice.Map);
@@ -215,7 +243,8 @@ namespace GoF2Remake.Data
             Choice.Okay => T(860),
             Choice.NoThanks => T(861),
             Choice.Repeat => T(862),
-            Choice.Map => agent.offer == AgentOffer.Mission || agent.offer == AgentOffer.Purchase ? T(804) : T(776),
+            Choice.Map => agent.offer == AgentOffer.EventMission ? Localization.Extra("contactNextJob", "Next job")
+                        : agent.offer == AgentOffer.Mission || agent.offer == AgentOffer.Purchase ? T(804) : T(776),
             _ => T(807),
         };
 
@@ -305,6 +334,14 @@ namespace GoF2Remake.Data
                     var m = a.mission;
                     return T(Id(3) >= 0 ? Id(3) : 777).Replace("#Q", m.amount.ToString()).Replace("#P", ItemInfo.ItemName(m.good)).Replace("#C", C(m.reward));
                 }
+                case AgentOffer.Crew:
+                {
+                    // Remake (SavedGameRules.Crew): the pilot, their ship and gun, the price.
+                    var m = Crew.FromAgent(db, a);
+                    string gun = m.equipment.Count > 0 ? ItemInfo.ItemName(m.equipment[0].item) : "-";
+                    return string.Format(Localization.Extra("crewOffer", "I'm looking for a crew to fly with. Level {0} pilot, in my own {1} with a {2}. My signing fee and the first {3} of flight: {4}. After that I'm paid by flight time."),
+                        m.Level, ItemInfo.ShipName(m.ship), gun, Crew.Duration(Crew.HireMinutes * 60000f), C(a.costs));
+                }
                 case AgentOffer.Wingmen:
                     // With all medals the "fans" pay the player (782-784).
                     return T((Achievements.WingmenPayPlayer ? 782 : 779) + a.wingmen.Count).Replace("#C", C(a.costs)).Replace("#W", a.wingmen.Count > 0 ? a.wingmen[0] : "");
@@ -342,7 +379,8 @@ namespace GoF2Remake.Data
                         : Localization.Extra("loungeShipTradeInBack", "With your #SHIP_NAME traded in, you get #C back.");
                     // Remake (the Kaamo Club VIP Card): a type already parked at the club says so.
                     string atKaamo = KaamoClub.VipFeatures && KaamoClub.HasShip(a.sellShip)
-                        ? "\n" + string.Format(Localization.Extra("loungeShipAtKaamo", "(You already keep a {0} at the Kaamo Club.)"), ItemInfo.ShipName(a.sellShip))
+                        ? "\n" + string.Format(KaamoClub.HomeIsValkyrie ? Localization.Extra("loungeShipAtValkyrie", "(You already keep a {0} on the Valkyrie.)")
+                            : Localization.Extra("loungeShipAtKaamo", "(You already keep a {0} at the Kaamo Club.)"), ItemInfo.ShipName(a.sellShip))
                         : "";
                     return T(intro) + "\n" + T(line).Replace("#Q", "1").Replace("#P", ItemInfo.ShipName(a.sellShip)).Replace("#C", C(a.sellPrice))
                          + " " + trade.Replace("#SHIP_NAME", ItemInfo.ShipName(Session.ShipIndex)).Replace("#C", C(Math.Abs(net))) + atKaamo;
@@ -416,7 +454,7 @@ namespace GoF2Remake.Data
         {
             if (m.status == -1) return T(803).Replace("#S", StationName(m.target));
             if (m.type == MissionType.Challenge) return T(798).Replace("#C", C(m.reward));
-            string s = T(786 + m.type);
+            string s = m.type == MissionType.Recapture ? Recapture.OfferText(m.good) : T(786 + m.type);   // remake (Data.Recapture)
             if (m.type == MissionType.Recovery || m.type == MissionType.Salvage) s += " " + T(802);
             string good = m.type == MissionType.Courier ? T(813 + m.good)
                         : m.type == MissionType.Purchase || m.type == MissionType.OreMining ? ItemInfo.ItemName(m.good) : "";
@@ -454,6 +492,14 @@ namespace GoF2Remake.Data
                     SetChoices();
                     return Outcome.None;
                 case Choice.Map:
+                    if (a.offer == AgentOffer.EventMission && EventMissions.JobsOf(a) != null)
+                    {
+                        // Remake (Data.Contacts): the contact's next job.
+                        EventMissions.NextJob(a);
+                        Text = EventMissions.ContactText(a) + "\n" + T(841 + Random.Range(0, 3));
+                        SetChoices();
+                        return Outcome.None;
+                    }
                     askedMap = true;
                     if (!IsMissionOffer) { MapTarget = -1; return Outcome.ShowMap; }   // "Let me see it": the item details
                     int target = a.mission.target;
@@ -516,8 +562,15 @@ namespace GoF2Remake.Data
                     if (Freelance.Active) { ConfirmText += " " + T(864); ConfirmWarning = true; }
                     return Outcome.Confirm;
                 }
+                case AgentOffer.Crew:
+                    if (Crew.FreeSlots < 1) return Refuse(Localization.Extra("crewFull", "Your crew is full. Three pilots at most fly with you, hired guns included."));
+                    if (a.costs > Session.Credits) return Refuse(T(203).Replace("#C", C(a.costs - Session.Credits)));
+                    ConfirmText = string.Format(Localization.Extra("crewConfirm", "Hire {0} for {1}?"), a.name, C(a.costs));
+                    return Outcome.Confirm;
                 case AgentOffer.Wingmen:
                     if (Session.Wingmen.Count > 0) return Refuse(T(785));
+                    // remake (SavedGameRules.Crew): the hired guns share the crew's four places
+                    if (Crew.Enabled && Crew.FreeSlots < a.wingmen.Count + 1) return Refuse(Localization.Extra("crewFull", "Your crew is full. Three pilots at most fly with you, hired guns included."));
                     if (Achievements.WingmenPayPlayer) { ConfirmText = T(867).Replace("#C", C(a.costs)); return Outcome.Confirm; }
                     if (a.costs > Session.Credits) return Refuse(T(203).Replace("#C", C(a.costs - Session.Credits)));
                     ConfirmText = T(866).Replace("#Q", (a.wingmen.Count + 1).ToString()).Replace("#C", C(a.costs));
@@ -530,7 +583,7 @@ namespace GoF2Remake.Data
                 {
                     // Remake: the dealer's checks (336 / 329 / 203) at the trade-in price; 873 "Buy ship for #C?".
                     var r = TradeHangar().CanBuyShipFor(a.sellShip, a.sellPrice, out int need);
-                    bool delivery = KaamoClub.Owned && !NetSession.Active && TradeHangar().CanBuyShipToKaamoFor(a.sellShip, a.sellPrice, out _) == Hangar.Result.Ok;
+                    bool delivery = KaamoClub.HasStorage && !NetSession.Active && TradeHangar().CanBuyShipToKaamoFor(a.sellShip, a.sellPrice, out _) == Hangar.Result.Ok;
                     if (!delivery && r == Hangar.Result.Passengers) return Refuse(T(336));
                     if (!delivery && r == Hangar.Result.SameShip) return Refuse(T(329));
                     if (!delivery && r == Hangar.Result.NoCredits) return Refuse(T(203).Replace("#C", C(need)));
@@ -603,6 +656,12 @@ namespace GoF2Remake.Data
                     Wingmen.Hire(a);
                     a.accepted = true;
                     break;
+                case AgentOffer.Crew:
+                    Session.Credits -= a.costs;
+                    Crew.Hire(db, a);
+                    a.accepted = true;
+                    thanks += " " + Localization.Extra("crewHired", "You'll find me on your Crew page in the hangar.");
+                    break;
                 case AgentOffer.Diplomat:
                     Session.Credits -= a.costs;
                     Rehabilitate(a.Side);
@@ -649,6 +708,7 @@ namespace GoF2Remake.Data
         public string VoiceName()
         {
             var a = Agent;
+            if (a.corny) return null;   // no Terran greeting: he speaks only Void
             string set = a.race switch
             {
                 0 or 5 => a.male ? "TERRAN_MALE" : "TERRAN_FEMALE",
@@ -675,7 +735,7 @@ namespace GoF2Remake.Data
                 case AgentOffer.KaamoSpecial: case AgentOffer.ShipDealer: case AgentOffer.SellShip: kind = "BLUEPRINT"; count = 2; break;
                 case AgentOffer.SellSystem: kind = "COORDINATES"; count = 2; break;
                 case AgentOffer.Purchase: kind = "PRODUCTION"; count = 4; break;
-                case AgentOffer.Wingmen: kind = "WINGMAN"; count = 4; break;
+                case AgentOffer.Wingmen: case AgentOffer.Crew: kind = "WINGMAN"; count = 4; break;
                 case AgentOffer.Diplomat: kind = "DIPLOMAT"; count = 4; break;
                 case AgentOffer.EventMission: kind = "SPECIAL"; count = 4; break;
                 default: return null;
@@ -694,10 +754,12 @@ namespace GoF2Remake.Data
         /// agents, the role (the mission type, 306 Wingmen, 305 Merchant, 884 Diplomat).</summary>
         public static (string name, string role) Plate(Agent a)
         {
+            if (a.corny) return (a.name, Localization.Extra("cornyRole", "Void speaker"));   // known on sight
             if (!a.known && !a.IsStory && SellerOf(a) == null) return (T(406 + a.race), "");   // a named seller is known on sight
             if (a.offer == AgentOffer.EventMission) return (a.name, EventMissions.OfferOf(a)?.title ?? "");   // once talked to, like a mission agent
             if (!a.known) return (a.name, "");
             string role = a.HasMission ? a.mission.Name : a.offer == AgentOffer.Wingmen ? T(306)
+                        : a.offer == AgentOffer.Crew ? Localization.Extra("crewRole", "Pilot")
                         : a.offer == AgentOffer.SellItem || a.offer == AgentOffer.SellShip ? T(305)
                         : a.offer == AgentOffer.Diplomat ? T(884) : "";
             return (a.name, role);
