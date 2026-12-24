@@ -1,6 +1,6 @@
 # Galaxy on Fire 2 · Fix guide
 
-**Updated 24 December 2026.** Everything on this page is in the fork’s main branch at [a8f618d0c](https://github.com/DuIslingr/Galaxy-on-Fire-2-Unity-Remake/commit/a8f618d0c) and in one upstream pull request, [#434](https://github.com/JoppieToppie/Galaxy-on-Fire-2-Unity-Remake/pull/434), which is open. No release has it yet. The latest is 2026.12.02.
+**Updated 24 December 2026.** Everything on this page is in the fork’s main branch at [6afd02f69](https://github.com/DuIslingr/Galaxy-on-Fire-2-Unity-Remake/commit/6afd02f69) and in one upstream pull request, [#434](https://github.com/JoppieToppie/Galaxy-on-Fire-2-Unity-Remake/pull/434), which is open. No release has it yet. The latest is 2026.12.02.
 
 Across 29 packs, the fixers marked **1,479 findings fixed**, **31 partially fixed** and **11 skipped**. The review covered all **1,521 findings**. These counts include tests, documentation and tools as well as changes to the game.
 
@@ -17,6 +17,15 @@ The 29 packs and their reviews stop at 14 December. These came after, from playe
 - [Player build] **Crash before the splash screen.** The fix for finding `codex-08-1` in pack 28 read the sky settings before any scene was loaded. The Editor always has a scene, so no test caught it, but Linux builds crashed at startup from 14 to 22 December. [a8f618d0c](https://github.com/DuIslingr/Galaxy-on-Fire-2-Unity-Remake/commit/a8f618d0c)
 - [Player build] **Online joins refused.** Every join over Relay ended with “The host identity does not match this secure session.” The check added on 7 December compared data that differs between host and joiner. Sessions are now bound to their join code. Joining by code, from the server browser and by direct connection all worked. [a8f618d0c](https://github.com/DuIslingr/Galaxy-on-Fire-2-Unity-Remake/commit/a8f618d0c)
 - [Needs a device] **Steam Deck controls ignored in Gaming Mode** ([#427](https://github.com/JoppieToppie/Galaxy-on-Fire-2-Unity-Remake/issues/427)). The game now restarts itself once without the Steam setting that hides the controller. Until a release has this, the Steam launch option `env -u SteamVirtualGamepadInfo %command%` should do the same in the Linux version. [292345a96](https://github.com/DuIslingr/Galaxy-on-Fire-2-Unity-Remake/commit/292345a96)
+
+### Trading and station sales
+
+CodeRabbit reviewed this work in [PR #32](https://github.com/DuIslingr/Galaxy-on-Fire-2-Unity-Remake/pull/32). All six of its findings were real and are fixed. Three of those fixes have no test for their exact case: an equal trade, a profile switched in the middle of a payment, and a mod asking for a station while the game data loads. Servers without profiles work as before.
+
+- [Player build] **Trades trusted each player’s game.** On servers that keep profiles, the server now checks both offers against the saved games and moves everything in one step. Both sides get their part, or nothing changes. [3c2ab5b4d](https://github.com/DuIslingr/Galaxy-on-Fire-2-Unity-Remake/commit/3c2ab5b4d)
+- [Player build] **Market orders could offer goods nobody had.** Listing, buying and cancelling now move the goods in the saved game, together with the order. The seller is paid in the same step, even when offline. [3c2ab5b4d](https://github.com/DuIslingr/Galaxy-on-Fire-2-Unity-Remake/commit/3c2ab5b4d) · [eeb895183](https://github.com/DuIslingr/Galaxy-on-Fire-2-Unity-Remake/commit/eeb895183)
+- [Player build] **Station sales counted goods the server had never seen.** They no longer join the station’s stock or count for an operation. Goods bought at a station and sold back there do not count as a delivery. [3c2ab5b4d](https://github.com/DuIslingr/Galaxy-on-Fire-2-Unity-Remake/commit/3c2ab5b4d) · [2a2c0643a](https://github.com/DuIslingr/Galaxy-on-Fire-2-Unity-Remake/commit/2a2c0643a)
+- [Tests pass] **Error on the first stock request in a world hosted from the game.** The station list was cleared while it was being filled. [3c2ab5b4d](https://github.com/DuIslingr/Galaxy-on-Fire-2-Unity-Remake/commit/3c2ab5b4d)
 
 ### Missions and events
 
@@ -60,7 +69,10 @@ The 29 packs and their reviews stop at 14 December. These came after, from playe
 
 ## Latest checks
 
-- **EditMode, 22 December:** 6,639 tests on the current code. 6,591 passed, 45 failed, 2 were inconclusive and 1 was skipped. All 45 failures were known before these changes. They are the 33 from 14 December plus 12 that need a converted copy of the game, which was missing for these runs.
+- **EditMode, 24 December:** 6,646 tests with the trading and sales work. 6,598 passed, 45 failed, 2 were inconclusive and 1 was skipped. The 45 are the same as on 22 December: the 33 from 14 December plus 12 that need a converted copy of the game, which was missing for these runs.
+- **PlayMode, 24 December:** nine tests of hosted sessions and worlds passed, seven of them new for trades and market orders.
+- **Linux build, 24 December:** a server and two clients on one PC made a trade, station sales, and market sales with the seller online and away. Saved games and running games matched each time. The trade and station sales were tried before the review fixes, the market sales after them.
+- **EditMode, 22 December:** 6,639 tests before the trading work. 6,591 passed, 45 failed, 2 were inconclusive and 1 was skipped. All 45 failures were known before these changes. They are the 33 from 14 December plus 12 that need a converted copy of the game, which was missing for these runs.
 - **PlayMode, 22 December:** two selected runs passed, with 192 and 11 tests. They covered hosted sessions, co-op, world events and all 135 station orbits. They ran before the startup and join fixes, and the rest of PlayMode was not run.
 - **Linux build, 22 December:** a server and a client on one PC joined online, launched into space, left and rejoined with the profile restored.
 - **Not tested:** Windows, macOS, Android and iOS builds, a VR headset, a real Steam Deck, and two players on different networks.
@@ -68,6 +80,7 @@ The 29 packs and their reviews stop at 14 December. These came after, from playe
 ## Still open
 
 - **Two CodeRabbit findings from [PR #31](https://github.com/DuIslingr/Galaxy-on-Fire-2-Unity-Remake/pull/31).** 39 of its 41 were fixed. With eye targeting on, the radar should fall back to the crosshair when you look at no ship, and should pick targets by true direction instead of screen position.
+- **Sales of goods the server does not know** are still paid out in the player’s own game. They only stay out of the stock and the operation. A changed game can still give itself credits this way, within the server’s earnings limit.
 - **Three design decisions** from the original review, listed [further down](#three-decisions-still-open). Nothing since 14 December has settled them.
 - **Two older player reports:** Most Wanted targets that take no damage, and Android tractor beam prices. Both causes are still unknown.
 
@@ -138,7 +151,7 @@ Commit f5d1b97dd clears cached quotes when the economy changes. Its regression t
 
 - **Saves and updates** handle interrupted imports, failed syncs and retries more carefully. Recovery keeps earlier copies available and limits rollback to the slots actually installed.
 - **Flight and travel** account for elapsed time more consistently. Navigation retains destinations during arrival holds, and hazards stop applying effects when their fields expire.
-- **Multiplayer** tracks deliveries by ore, retries outstanding trade offers and checks station context before trading. Some transfers still depend on coordinated settlement across client and server state.
+- **Multiplayer** tracks deliveries by ore, retries outstanding trade offers and checks station context before trading. Since 24 December the server settles trades and market orders itself.
 - **Mod creators** get earlier feedback on malformed content, more reliable undo and rename operations, and better preservation of shared mesh data. The editor still cannot reproduce every combination of active mods.
 - **Maintainers** get more specific tests for serialization, campaign progress, route length, save restoration and UI input. The native and build changes also improve graphics resource cleanup and error reporting.
 
@@ -219,9 +232,9 @@ These 42 records also appear in their pack sections. The explanations identify r
 | `4904960592` | `NetStateMissions.cs` | Partial | Settle each random-event instance only once.<br>Consume a matching spotted event once and clear it on orbit or runner loss. The runner can still report another spotting without a server-issued instance ID. |
 | `4904960631` | `NetStateStock.cs` | Skipped | Authorization Bypass<br>The legacy market is the only delivery source in standard sessions. Removing it disables those goals, and a verified replacement requires a new cargo settlement path. |
 | `4904960653` | `NetStock.cs` | Skipped | Authorization Bypass<br>Legacy sales lack a profile transaction and quote. The journal path currently only supports managed commodities, so redirecting ordinary sales would disable them. |
-| `4904960661` | `NetTrade.cs` | Skipped | Verify the cargo debit on the server before settling the trade.<br>Both cargo legs and the clients' provisional hold changes need one coordinated settlement. A second server debit alone risks double charging. |
-| `4904960665` | `NetTrade.cs` | Partial | Restore paid cargo when the payer disconnects.<br>Reject provisional profile uploads during payment. A later upload racing cancellation or an unsaved starting hold still needs durable cargo reconciliation. |
-| `4905033814` | `NetTrade.cs` | Partial | Keep a durable credit obligation if the profile write fails.<br>Block payment while profile writes are suspended. A failure after payment starts still requires durable, replay-safe obligations across profiles. |
+| `4904960661` | `NetTrade.cs` | Skipped | Verify the cargo debit on the server before settling the trade.<br>Both cargo legs and the clients' provisional hold changes need one coordinated settlement. A second server debit alone risks double charging. **Since 24 December** the server settles this itself, in [PR #32](https://github.com/DuIslingr/Galaxy-on-Fire-2-Unity-Remake/pull/32). |
+| `4904960665` | `NetTrade.cs` | Partial | Restore paid cargo when the payer disconnects.<br>Reject provisional profile uploads during payment. A later upload racing cancellation or an unsaved starting hold still needs durable cargo reconciliation. **Since 24 December** the server settles this itself, in [PR #32](https://github.com/DuIslingr/Galaxy-on-Fire-2-Unity-Remake/pull/32). |
+| `4905033814` | `NetTrade.cs` | Partial | Keep a durable credit obligation if the profile write fails.<br>Block payment while profile writes are suspended. A failure after payment starts still requires durable, replay-safe obligations across profiles. **Since 24 December** the server settles this itself, in [PR #32](https://github.com/DuIslingr/Galaxy-on-Fire-2-Unity-Remake/pull/32). |
 | `4904960679` | `NetVoice.cs` | Skipped | Broken Authentication<br>Display names cannot establish identity. A client-reported mapping alone cannot prove Vivox ownership and a trusted binding needs authentication service support. |
 | `4905043551` | `NetWorldOperations.cs` | Partial | Resolve the old climax before replacing an operation.<br>Retire the prior climax and record its operation as lost when a valid replacement starts. Running external graphs have no scoped cancellation here. |
 | `4905515102` | `build_voice_table.py` | Partial | Resolve alternate wave names before filtering voice rows.<br>Share alternate and mapped wave resolution with the story exporter. The generated voice table is outside the authorized tools tree and was not regenerated. |
@@ -1246,9 +1259,9 @@ These 42 records also appear in their pack sections. The explanations identify r
 | `4904960653` | `NetStock.cs` | Skipped | Authorization Bypass<br>Legacy sales lack a profile transaction and quote. The journal path currently only supports managed commodities, so redirecting ordinary sales would disable them. |
 | `4904960657` | `NetStock.cs` | Fixed | Do not remove a fresh dealer row when an earlier reservation completes.<br>Treat a reserved hull as already removed and attach a shipment token to returns. |
 | `4904960643` | `NetStock.cs` | Fixed | A refused purchase refund can overflow before it reaches credits.<br>Widen the price product before adding credits with saturation. |
-| `4904960661` | `NetTrade.cs` | Skipped | Verify the cargo debit on the server before settling the trade.<br>Both cargo legs and the clients' provisional hold changes need one coordinated settlement. A second server debit alone risks double charging. |
-| `4904960665` | `NetTrade.cs` | Partial | Restore paid cargo when the payer disconnects.<br>Reject provisional profile uploads during payment. A later upload racing cancellation or an unsaved starting hold still needs durable cargo reconciliation. |
-| `4905033814` | `NetTrade.cs` | Partial | Keep a durable credit obligation if the profile write fails.<br>Block payment while profile writes are suspended. A failure after payment starts still requires durable, replay-safe obligations across profiles. |
+| `4904960661` | `NetTrade.cs` | Skipped | Verify the cargo debit on the server before settling the trade.<br>Both cargo legs and the clients' provisional hold changes need one coordinated settlement. A second server debit alone risks double charging. **Since 24 December** the server settles this itself, in [PR #32](https://github.com/DuIslingr/Galaxy-on-Fire-2-Unity-Remake/pull/32). |
+| `4904960665` | `NetTrade.cs` | Partial | Restore paid cargo when the payer disconnects.<br>Reject provisional profile uploads during payment. A later upload racing cancellation or an unsaved starting hold still needs durable cargo reconciliation. **Since 24 December** the server settles this itself, in [PR #32](https://github.com/DuIslingr/Galaxy-on-Fire-2-Unity-Remake/pull/32). |
+| `4905033814` | `NetTrade.cs` | Partial | Keep a durable credit obligation if the profile write fails.<br>Block payment while profile writes are suspended. A failure after payment starts still requires durable, replay-safe obligations across profiles. **Since 24 December** the server settles this itself, in [PR #32](https://github.com/DuIslingr/Galaxy-on-Fire-2-Unity-Remake/pull/32). |
 | `4904960668` | `NetTradeClient.cs` | Fixed · **Corrected** | Send a reverted draft if a different offer is still in flight.<br>Serialize draft changes behind the outstanding acknowledgement so a reverted draft survives stale state. **Review.** A dropped offer could leave all subsequent edits waiting indefinitely. Retry the outstanding offer and acknowledge unchanged offers without resetting acceptance. |
 | `4904960675` | `NetVoice.cs` | Fixed | Voice stays off after Vivox fails to recover the connection.<br>Detect lost Vivox login, clear the session through Stop and retry after five seconds. |
 | `4904960679` | `NetVoice.cs` | Skipped | Broken Authentication<br>Display names cannot establish identity. A client-reported mapping alone cannot prove Vivox ownership and a trusted binding needs authentication service support. |
