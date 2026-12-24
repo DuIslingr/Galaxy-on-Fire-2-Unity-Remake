@@ -164,10 +164,17 @@ namespace GoF2Remake.Multiplayer
         static void Pay(string key, long credits, int renown, int tokens, string text)
         {
             var p = Online(key);
-            if (p != null) NetCareer.Reward(p.OwnerClientId, credits, renown, tokens, text);
+            // (While the saved games can't be written it waits, as for a pilot who is away.)
+            if (p != null && !PayWaits) NetCareer.Reward(p.OwnerClientId, credits, renown, tokens, text);
             else
             {
-                var pending = save.pending.Find(r => r.key == key && r.credits <= long.MaxValue - credits &&
+                bool note = credits == 0 && renown == 0 && tokens == 0;   // only news: kept as it is, the last few
+                if (note)
+                {
+                    var notes = save.pending.FindAll(r => r.key == key && r.credits == 0 && r.renown == 0 && r.tokens == 0);
+                    if (notes.Count >= MaxNotesEach) save.pending.Remove(notes[0]);
+                }
+                var pending = note ? null : save.pending.Find(r => r.key == key && (r.credits != 0 || r.renown != 0 || r.tokens != 0) && r.credits <= long.MaxValue - credits &&
                     r.renown <= int.MaxValue - renown && r.tokens <= int.MaxValue - tokens);
                 if (pending == null) save.pending.Add(new WorldPending { key = key, credits = credits, renown = renown, tokens = tokens, text = text });
                 else
@@ -181,9 +188,12 @@ namespace GoF2Remake.Multiplayer
             dirty = true;
         }
 
+        const int MaxNotesEach = 10;
+        static bool PayWaits => NetProfiles.Enabled && NetPlayerStations.ProfileWritesBlocked;
+
         static void DeliverPending()
         {
-            if (save.pending.Count == 0) return;
+            if (save.pending.Count == 0 || PayWaits) return;
             for (int i = save.pending.Count - 1; i >= 0; i--)
             {
                 var r = save.pending[i];
@@ -257,13 +267,16 @@ namespace GoF2Remake.Multiplayer
             if (add > 0) Contribute(from, add);
         }
 
-        /// <summary>Server: a pilot sold 'units' of 'item' at 'station' (the shared stock's checked trade).</summary>
+        /// <summary>The operation's goal now is delivering 'item' to 'station'.</summary>
+        internal static bool Delivers(int station, int item) =>
+            running && save != null && save.hasOp && save.op.state == 0 && CurrentPhase()?.goal == "deliver" &&
+            station == save.op.station && item == save.op.item;
+
+        /// <summary>Server: a pilot sold 'units' of 'item' at 'station' that the server knows it brought (NetSaleLedger, or a
+        /// server-priced sale out of its saved game).</summary>
         internal static void OnSold(ulong client, int station, int item, int units)
         {
-            if (!running || save == null || !save.hasOp || save.op.state != 0 || units <= 0) return;
-            var phase = CurrentPhase();
-            if (phase == null || phase.goal != "deliver" || station != save.op.station || item != save.op.item) return;
-            Contribute(NetSquad.Find(client), units);
+            if (units > 0 && Delivers(station, item)) Contribute(NetSquad.Find(client), units);
         }
 
         static void Contribute(NetPlayer p, long amount)
